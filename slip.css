@@ -19,12 +19,13 @@
   align-items: center; justify-content: center; font-size: 12px;
 }
 
-.slip-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 71;
+/* the open slip sits above the bottom tab bar (80) and the market bet bar (75) */
+.slip-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 81;
   opacity: 0; pointer-events: none; transition: opacity .2s; }
 .slip-overlay.open { opacity: 1; pointer-events: auto; }
 
 .slip-panel {
-  position: fixed; right: 0; top: 0; bottom: 0; width: 380px; max-width: 92vw; z-index: 72;
+  position: fixed; right: 0; top: 0; bottom: 0; width: 380px; max-width: 92vw; z-index: 82;
   background: var(--bg-elev); border-left: 1px solid var(--border); box-shadow: var(--shadow-lg);
   transform: translateX(100%); transition: transform .22s ease;
   display: flex; flex-direction: column;
@@ -45,7 +46,7 @@
 .slip-leg-x { background: none; border: none; color: var(--muted); font-size: 20px; cursor: pointer; padding: 0 4px; }
 .slip-leg-x:hover { color: var(--no); }
 
-.slip-foot { border-top: 1px solid var(--border); padding: 14px 18px; }
+.slip-foot { border-top: 1px solid var(--border); padding: 14px 18px calc(14px + env(safe-area-inset-bottom)); }
 .slip-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;
   color: var(--muted); font-weight: 600; }
 .slip-row.big { color: var(--text); font-size: 17px; font-weight: 800; margin: 12px 0; }

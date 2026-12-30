@@ -64,7 +64,7 @@
       if (!S) return;
       S.destroyed = true;
       if (S.quoteTimer) clearTimeout(S.quoteTimer);
-      S = null;
+      // S stays, marked destroyed: replies still on their way check it (null crashed them)
     },
   };
 
@@ -184,7 +184,10 @@
     doPlace(btn, n);
   }
 
+  function backToMarket() { NRB.back("detail", { ticker: S.returnTicker, side: "yes" }); }
+
   async function doPlace(btn, n) {
+    const s = S;   // Back can close this page while the bet is still being placed
     const wager = Math.max(0, Number(S.wager) || 0);
     S.confirming = false;
     if (btn) { btn.disabled = true; btn.classList.remove("detail-confirm"); btn.textContent = "Placing…"; }
@@ -198,10 +201,10 @@
         const payout = (res.bet && res.bet.max_payout != null) ? res.bet.max_payout
           : (res.quote && res.quote.max_payout != null) ? res.quote.max_payout : null;
         const winTxt = payout != null ? ` to win ${fmt.usd(payout)}` : "";
-        if (NRB.celebrate) NRB.celebrate(`${fmt.usd(wager)} on ${S.name}`);
-        NRB.toast(`Bet placed: ${fmt.usd(wager)} on ${S.name}${winTxt}`);
+        if (NRB.celebrate) NRB.celebrate(`${fmt.usd(wager)} on ${s.name}`);
+        NRB.toast(`Bet placed: ${fmt.usd(wager)} on ${s.name}${winTxt}`);
         await NRB.refreshAccount();
-        NRB.openMarket(S.returnTicker);   // back to the market we came from
+        if (!s.destroyed) backToMarket();   // back to the market we came from
         return;
       } else {
         NRB.toast("Bet failed.");
@@ -209,7 +212,7 @@
     } catch (e) {
       NRB.toast("Network error placing bet.");
     } finally {
-      if (btn && !S.destroyed) { btn.disabled = false; btn.classList.remove("detail-confirm"); btn.textContent = "Place bet"; }
+      if (btn && !s.destroyed) { btn.disabled = false; btn.classList.remove("detail-confirm"); btn.textContent = "Place bet"; }
     }
   }
 
@@ -223,7 +226,7 @@
   }
 
   function wire(container) {
-    container.querySelector("#bet-back").addEventListener("click", () => NRB.openMarket(S.returnTicker));
+    container.querySelector("#bet-back").addEventListener("click", backToMarket);
 
     const input = container.querySelector("#bet-wager");
     input.addEventListener("input", () => {

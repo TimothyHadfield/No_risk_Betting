@@ -1,7 +1,7 @@
 # No-Risk Betting — progress (handoff for Claude)
 
 ## START HERE
-_Last updated 2026-09-21. For Claude only; Tim doesn't read this. Catch-up authorizes nothing: only "Authorized next steps" below is approved work._
+_Last updated 2026-12-30. For Claude only; Tim doesn't read this. Catch-up authorizes nothing: only "Authorized next steps" below is approved work._
 1. Read this file (it's short on purpose). No `direction.md` exists; the project memories (`~/.claude/projects/c--Users-timha-OneDrive-Desktop-my-website-Code-Projects-No-risk-Betting/memory/`) and Standing instructions below carry Tim's intent.
 2. Skim the last 3 entries of `chat.md`.
 3. Need old detail (per-file essays, how each 2026-06 feature works, full API notes)? `docs/archive/progress-2026-09-21.md` is the full pre-migration PROGRESS.md, byte-identical. Kalshi-vs-us analysis: `KALSHI_COMPARISON.md`. Deploy steps: `DEPLOY.md`.
@@ -15,6 +15,7 @@ _Measured 2026-09-21: branch `main` clean and even with `origin/main`. Last code
 | Area | State | Notes |
 |---|---|---|
 | Home-screen icon | Fixed 2026-10-17 | iPhones ignore an SVG apple-touch-icon, so added `apple-touch-icon.png` (180px, same design as `icon.svg`, square corners) and pointed the link + manifest at it; `sw.js` now `nrb-shell-v43`. |
+| New-user fixes | live 2026-12-30, `sw.js` `nrb-shell-v44` | Phone: "Create account / Sign in" shows in full (a later CSS rule kept the top tabs on, squeezing it); the open parlay slip sits above the bottom bars, so "Clear slip" can be tapped. Browser Back steps through views instead of leaving (`NRB.go` adds a history step, `NRB.back` is for in-page arrows, `popstate` closes open panels). Check: `node docs/phone-check.mjs` (own server, throwaway database). |
 | **Public launch / promotion** | **BLOCKED on Tim** | Kalshi's Data Terms restrict public display/redistribution of their market data without written consent. Tim has to ask Kalshi for permission or a data license and review ESPN's terms (ESPN endpoints are unofficial). Claude can't do this. Personal/educational use is fine meanwhile. |
 | Core app (markets, detail, betting w/ honest fills, parlays, predict-then-bet, Forecasting Score, search, light/dark, PWA) | live | Built 2026-06; verified headless/API then (see archive). |
 | Hosting | live | https://no-risk-betting.onrender.com · Render free web service (Dockerfile) + Neon free Postgres. Pushing `main` auto-deploys. |
@@ -45,7 +46,7 @@ _Measured 2026-09-21: branch `main` clean and even with `origin/main`. Last code
 - Kalshi data-license blocker: the old notes said "Keep reminding him of this — it's the gating item, not any code." Tim has NOT accepted this risk, so raise it when public launch or promotion comes up, not in every reply.
 - Explain Git/hosting steps simply when Tim has to do them himself.
 - "Always test new endpoints live after deploy."
-- Bump `CACHE` in `sw.js` on every shell change, and add any new JS/CSS file to its `SHELL` list. (Currently `nrb-shell-v42`.)
+- Bump `CACHE` in `sw.js` on every shell change, and add any new JS/CSS file to its `SHELL` list. (Currently `nrb-shell-v44`.)
 - Vocabulary: he often says "do all of the above" or "pick the next N and do them autonomously".
 
 ## Traps / rules that bite

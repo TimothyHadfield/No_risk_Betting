@@ -706,9 +706,58 @@
   NRB.views = NRB.views || {};
   NRB.current = { name: null, params: null };
   let mounted = null;
+  // Every view is a browser history step, so the phone's Back goes to the last
+  // view instead of leaving the site. Each step's state also holds the view
+  // before it (prev), so an in-page back arrow can step back instead of adding on.
+  const step = () => (window.history.state && window.history.state.nrb) || null;
+  function remember(how, name, params, prev) {
+    try { window.history[how]({ nrb: { name, params, prev: prev || null } }, ""); } catch (e) {}
+  }
+  try { window.history.scrollRestoration = "manual"; } catch (e) {}   // views always open at the top
   NRB.go = function (name, params) {
+    if (!NRB.views[name]) { console.warn("no view:", name); return; }
+    params = params || {};
+    const cur = NRB.current, here = step();
+    // the first view, or a refresh of the view that's already open, isn't a new step
+    const again = !cur.name || (cur.name === name && JSON.stringify(cur.params) === JSON.stringify(params));
+    if (again) remember("replaceState", name, params, here && here.prev);
+    else {
+      let from = { name: cur.name, params: cur.params };
+      // leaving a market to bet: Back should reopen the outcome that was picked
+      if (name === "bet" && cur.name === "detail" && params.returnTicker) {
+        from = { name: "detail", params: Object.assign({}, cur.params, { ticker: params.returnTicker }) };
+        remember("replaceState", from.name, from.params, here && here.prev);
+      }
+      remember("pushState", name, params, from);
+    }
+    showView(name, params);
+  };
+  // in-page back arrow: step back when that view is the one before, else open it
+  let steppingBack = 0;
+  NRB.back = function (name, params) {
+    const prev = step() && step().prev;
+    if (prev && prev.name === name && prev.params.ticker === (params || {}).ticker) {
+      if (Date.now() - steppingBack < 800) return;   // a double tap is one step
+      steppingBack = Date.now();
+      window.history.back();
+    } else NRB.go(name, params);
+  };
+  function closeOverlays() {
+    NRB.drawer.close();
+    if (NRB.slip.closePanel) NRB.slip.closePanel();
+    document.querySelectorAll(".nrb-sheet.open .nrb-sheet-backdrop").forEach((b) => b.click());
+    if (authMode !== "showcode") authClose();   // never hide the one-time recovery code
+  }
+  window.addEventListener("popstate", (e) => {
+    const s = e.state && e.state.nrb;
+    if (!s) return;
+    steppingBack = 0;
+    closeOverlays();
+    showView(s.name, s.params);
+  });
+  function showView(name, params) {
     const view = NRB.views[name];
-    if (!view) { console.warn("no view:", name); return; }
+    if (!view) return;
     if (mounted && mounted.unmount) { try { mounted.unmount(); } catch (e) {} }
     const container = document.getElementById("view");
     container.innerHTML = ""; window.scrollTo(0, 0);
@@ -719,7 +768,7 @@
     updateTopnav();
     Promise.resolve(view.mount(container, params || {}))
       .catch((e) => console.error("view mount error", name, e));
-  };
+  }
   // highlight the active primary nav tab (top bar + bottom tab bar)
   function updateTopnav() {
     const map = { browse: "browse", watchlist: "browse",

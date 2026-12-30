@@ -36,6 +36,8 @@
   const close = () => { document.getElementById("slip-panel").classList.remove("open");
     document.getElementById("slip-overlay").classList.remove("open"); };
 
+  NRB.slip.closePanel = close;   // browser Back closes it (util.js)
+
   function renderFab() {
     const fab = document.getElementById("slip-fab");
     const n = NRB.slip.count();

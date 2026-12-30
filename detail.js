@@ -1907,7 +1907,7 @@
 
   // ---- wiring --------------------------------------------------------------
   function wire() {
-    document.getElementById("d-back").addEventListener("click", () => NRB.go("browse"));
+    document.getElementById("d-back").addEventListener("click", () => NRB.back("browse"));
 
     const favBtn = document.getElementById("d-fav");
     if (favBtn) {
@@ -2111,7 +2111,7 @@
       stopPolling();
       if (S.quoteTimer) { clearTimeout(S.quoteTimer); S.quoteTimer = null; }
       if (S.chart) { try { S.chart.destroy(); } catch (e) {} S.chart = null; }
-      S = null;
+      // S stays, marked destroyed: replies still on their way check it (null crashed them)
     },
   };
 })();
