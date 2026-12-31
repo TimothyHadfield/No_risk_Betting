@@ -450,5 +450,47 @@ class ChosenResult(ServerCase):
             self.assertEqual(self.post(parlay, {"result": "win"}, uid="guest1")[0], 200)
 
 
+class OnePickPerGame(ServerCase):
+    TOTAL = "KXNFLTOTAL-27JAN04HOUGB-"
+
+    def parlay(self, *tickers):
+        for t in tickers:
+            self.add(t, t)
+        status, r = self.post("/api/parlays", {
+            "stake": 10, "legs": [{"ticker": t, "side": "yes"} for t in tickers]}, uid="guest1")
+        return status, r.get("error")
+
+    def test_same_game_is_refused(self):
+        for legs in (
+                (self.TOTAL + "5", self.TOTAL + "6"),                         # over 5.5 and over 6.5
+                (DEN, NE),                                                    # both teams
+                ("KXNFLGAME-27JAN04HOUGB-GB", self.TOTAL + "45"),             # winner and total
+                ("KXNFLSPREAD-27JAN04HOUGB-GB3", self.TOTAL + "45"),
+                ("KXNFLGAME-27JAN04HOUGB-GB", "KXNFLANYTD-27JAN04HOUGB-GBJJACOBS8"),
+                ("KXATPMATCH-27JAN01HURKYM-HUR", "KXATPSETWINNER-27JAN01HURKYM-1-HUR"),
+                ("KXNFLMVP-27-LJAC", "KXNFLMVP-27-JALL")):                    # one question, two answers
+            with self.subTest(legs=legs):
+                self.assertEqual(self.parlay(*legs), (400, "Pick one bet per game in a parlay."))
+        self.assertEqual(self.balance(), 1000)
+
+    def test_different_games_still_work(self):
+        for legs in (
+                (DEN, "KXNFLGAME-27JAN04HOUGB-GB"),
+                ("KXNBAGAME-27JAN04BOSPHI-PHI", "KXNHLGAME-27JAN04BOSPHI-PHI"),   # two sports, same cities
+                ("KXNFLMVP-27-LJAC", "KXSB-27-BUF"),
+                (DEN, "KXNFLGAME-27JAN10DENNE-DEN")):
+            with self.subTest(legs=legs):
+                self.assertEqual(self.parlay(*legs), (200, None))
+
+    def test_one_already_placed_still_settles(self):
+        legs = [{"ticker": t, "event_ticker": self.TOTAL[:-1], "title": "Total", "outcome_name": "Over",
+                 "side": "yes", "entry_price": 0.5, "mult": 2.0} for t in (self.TOTAL + "5", self.TOTAL + "6")]
+        self.assertTrue(db.place_parlay("guest1", 10, 10, 4.0, legs))
+        for lg in legs:
+            self.add(lg["ticker"], "Over", result="yes")
+        server.settle_parlays_if_resolved()
+        self.assertAlmostEqual(self.balance(), 990 + 40)
+
+
 if __name__ == "__main__":
     unittest.main()

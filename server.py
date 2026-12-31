@@ -851,6 +851,9 @@ class Handler(BaseHTTPRequestHandler):
                 "side": side, "entry_price": round(price, 6), "mult": round(mult, 4),
             })
 
+        # picks from one game depend on each other, so multiplying their odds pays too much
+        if len({kalshi.game_key(l["event_ticker"] or l["ticker"]) for l in legs}) < len(legs):
+            return self._send_json({"error": "Pick one bet per game in a parlay."}, 400)
         combined = round(combined, 4)
         pid = db.place_parlay(uid, stake, stake, combined, legs)
         if pid is None:

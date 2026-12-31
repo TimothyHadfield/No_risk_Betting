@@ -218,11 +218,11 @@
 
   function addToParlay() {
     if (!NRB.slip || !NRB.slip.add) { NRB.toast("Parlay slip unavailable."); return; }
-    NRB.slip.add({
+    const added = NRB.slip.add({
       ticker: S.ticker, side: S.side, name: S.name,
       price: price(), logo: null, eventTitle: S.title || "",
     });
-    NRB.toast("Added to parlay: " + S.name);
+    if (added) NRB.toast("Added to parlay: " + S.name);
   }
 
   function wire(container) {

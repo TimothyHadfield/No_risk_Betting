@@ -106,6 +106,23 @@ test("no open guest bets: no question", async () => {
   assert.equal(p.store.get("nrb_uid"), "acct");
 });
 
+test("the slip takes one pick per game", () => {
+  const { NRB } = page({}, () => ({}));
+  const said = [];
+  NRB.toast = (m) => said.push(m);
+  const add = (ticker) => NRB.slip.add({ ticker, side: "yes", price: 0.5 });
+  assert.ok(add("KXNFLGAME-27JAN04HOUGB-GB"));
+  assert.ok(add("KXNBAGAME-27JAN04BOSPHI-PHI"));
+  assert.ok(add("KXNHLGAME-27JAN04BOSPHI-PHI"));
+  assert.ok(add("KXNFLMVP-27-LJAC"));
+  assert.ok(add("KXSB-27-BUF"));
+  for (const t of ["KXNFLGAME-27JAN04HOUGB-HOU", "KXNFLTOTAL-27JAN04HOUGB-45", "KXNFLSPREAD-27JAN04HOUGB-GB3"]) {
+    assert.ok(!add(t), t);
+    assert.equal(said.at(-1), "Pick one bet per game in a parlay.");
+  }
+  assert.equal(NRB.slip.count(), 5);
+});
+
 test("a guest is never asked to sign in", async () => {
   const p = page({ nrb_uid: "guest1" }, () => ({ balance: 1000 }));
   assert.equal((await p.NRB.api("/api/summary")).balance, 1000);

@@ -45,7 +45,7 @@ try {
     if (await view() !== "browse") { await page.goto(url); await page.waitForTimeout(1500); }
 
     // the slip: every control in it can be tapped, on Markets and on a market (which has its own bottom bar)
-    await page.evaluate((ts) => { let k = 0; for (const t of ts) if (k < 2) { NRB.slip.add({ ticker: t, side: "yes", name: "Team " + ++k, price: 0.5, eventTitle: "Check" }); } }, tickers);
+    await page.evaluate((ts) => { let k = 0; for (const t of ts) if (k < 2 && NRB.slip.add({ ticker: t, side: "yes", name: "Team " + (k + 1), price: 0.5, eventTitle: "Check" })) k++; }, tickers);
     await page.waitForTimeout(4000);   // the "Added to slip" toast fades by itself
     for (const where of ["Markets", "a market"]) {
       if (where === "a market") { await page.evaluate((t) => NRB.openMarket(t), tickers[0]); await page.waitForSelector("#d-back"); await page.waitForTimeout(1500); }

@@ -16,6 +16,7 @@ seeking Kalshi's permission.
 """
 
 import json
+import re
 import time
 import threading
 import urllib.request
@@ -581,6 +582,19 @@ def _normalize_total(ev):
     unit = next(filter(None, (_line_unit(r["yes_sub_title"]) for r in rungs)), "")
     return {"event_ticker": ev.get("event_ticker"),
             "title": ev.get("title"), "unit": unit, "rungs": rungs}
+
+
+def game_key(event_ticker):
+    """What an event is about, so a parlay can hold one pick per game: the winner, spread
+    and total of one game share a key (KXNFLGAME-27JAN04HOUGB, KXNFLTOTAL-27JAN04HOUGB).
+    An event that isn't a game is its own key."""
+    series, _, rest = (event_ticker or "").partition("-")
+    game = rest.split("-")[0]
+    if not re.match(r"\d\d[A-Z]{3}\d\d\d*[A-Z][A-Z0-9]+$", game):   # date, maybe a time, teams
+        return event_ticker
+    # the league, so BOS-PHI in basketball and hockey on one day stay two games
+    leagues = [f["series"][:-4] for f in FEATURED_SERIES if series.startswith(f["series"][:-4])]
+    return max(leagues, key=len, default="") + "-" + game
 
 
 def fetch_game_lines(game_event_ticker, series_ticker):
