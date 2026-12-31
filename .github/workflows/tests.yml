@@ -1,0 +1,35 @@
+# The server tests on Postgres (what the live site runs) and on SQLite, plus the page tests.
+# The database is a throwaway inside this job; no secret and no live address is used.
+name: tests
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: throwaway
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"   # same as the Dockerfile
+      - run: pip install -r requirements.txt
+      - name: Server tests on Postgres
+        env:
+          NRB_TEST_DATABASE_URL: postgresql://postgres:throwaway@localhost:5432/postgres
+        run: python -m unittest discover -s tests -v
+      - name: Server tests on SQLite
+        if: always()
+        run: python -m unittest discover -s tests
+      - name: Page tests
+        if: always()
+        run: node --test tests/util.test.mjs

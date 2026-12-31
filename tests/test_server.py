@@ -14,10 +14,17 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 from unittest import mock
 
-# never the production database, whatever the shell has set
+# never the production database, whatever the shell has set. NRB_TEST_DATABASE_URL runs
+# the same tests on Postgres; every test empties it, so only this machine's is accepted.
 os.environ.pop("DATABASE_URL", None)
+PG = os.environ.get("NRB_TEST_DATABASE_URL")
+if PG:
+    if urllib.parse.urlsplit(PG).hostname not in ("localhost", "127.0.0.1"):
+        sys.exit("NRB_TEST_DATABASE_URL must be on this machine: the tests empty the database.")
+    os.environ["DATABASE_URL"] = PG
 os.environ.pop("NRB_DEMO", None)
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -48,6 +55,11 @@ class ServerCase(unittest.TestCase):
         self.add(DEN, "Denver")
         self.add(NE, "New England")
         self.tmp = tempfile.TemporaryDirectory()
+        if PG:
+            c = db.psycopg2.connect(PG)
+            c.cursor().execute("SET lock_timeout = '10s'; DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+            c.commit()
+            c.close()
         db.init(os.path.join(self.tmp.name, "t.db"))
         for cache in (server._mkt_cache, server._rl_hits):
             cache.clear()
@@ -491,6 +503,82 @@ class OnePickPerGame(ServerCase):
             self.add(lg["ticker"], "Over", result="yes")
         server.settle_parlays_if_resolved()
         self.assertAlmostEqual(self.balance(), 990 + 40)
+
+
+class WholeRound(ServerCase):
+    """Every kind of request that touches money or a login, on whichever database runs."""
+
+    def test_which_database(self):
+        self.assertEqual(db.USE_PG, bool(PG))
+        if PG:
+            print("\nPostgres", db._query_one("SHOW server_version")["server_version"])
+
+    def test_sell(self):
+        bet_id = self.bet(contracts=100)[1]["bet"]["id"]
+        before = self.balance()
+        status, r = self.post("/api/bets/%d/close" % bet_id, uid="guest1")
+        self.assertEqual((status, r["proceeds"], r["bet"]["status"]), (200, 48.25, "closed"))
+        self.assertEqual(self.post("/api/bets/%d/close" % bet_id, uid="guest1")[0], 404)
+        self.assertAlmostEqual(self.balance(), before + 48.25)
+
+    def test_settle_both_ways_and_the_pages_after_it(self):
+        self.bet(contracts=100)
+        self.bet(contracts=100, side="no")
+        before = self.balance()
+        self.add(DEN, "Denver", result="yes")
+        server._mkt_cache.clear()
+        self.assertEqual(self.post("/api/settle", uid="guest1")[1]["settled"], 2)
+        self.assertAlmostEqual(self.balance(), before + 100)
+        db.record_equity("guest1", self.balance())
+        for path in ("/api/account", "/api/summary", "/api/bets", "/api/parlays", "/api/analytics",
+                     "/api/seasons", "/api/leaderboard", "/api/feed", "/api/notifications", "/api/alerts"):
+            with self.subTest(path=path):
+                self.assertEqual(self.get(path, uid="guest1")[0], 200)
+
+    def test_account_from_sign_up_to_deletion(self):
+        self.bet()
+        who = {"login": "claude-test", "password": "old-pass", "display": "Tester"}
+        status, r = self.post("/api/auth/signup", who, uid="guest1")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.post("/api/auth/signup", who, uid="guest2")[0], 409)
+        self.assertEqual(self.post("/api/auth/login", dict(who, password="nope"), uid="guest2")[0], 401)
+        token = self.post("/api/auth/login", who, uid="guest2")[1]["token"]
+        self.assertEqual(len(self.get("/api/bets", token=token)[1]["bets"]), 1)
+        status, r = self.post("/api/auth/recover", {
+            "login": "claude-test", "code": r["recovery_code"], "password": "new-pass"}, uid="guest2")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.post("/api/auth/login", dict(who, password="new-pass"), uid="guest2")[0], 200)
+        self.assertEqual(self.post("/api/account/reset", token=r["token"])[0], 200)
+        status, r = self.post("/api/auth/delete", {"password": "new-pass"}, token=r["token"])
+        self.assertEqual(status, 200)
+        self.assertEqual(db._query("SELECT * FROM bets"), [])
+
+    @unittest.skipUnless(PG, "Postgres only")
+    def test_a_dropped_connection_is_reopened(self):
+        """The free Postgres closes idle connections; the next request must still work, once."""
+        other = "KXNBAGAME-27JAN04ATLPHI-PHI"
+        self.add(other, "Philadelphia")
+        self.bet()
+        legs = [{"ticker": t, "side": "yes"} for t in (DEN, other)]
+        for send in (lambda: self.bet(),
+                     lambda: self.post("/api/parlays", {"stake": 10, "legs": legs}, uid="guest1")):
+            before = self.balance()
+            # drop it at the worst moment: right as the bet is being paid for
+            real = db._take
+
+            def cut(uid, cost, _once=[]):
+                if not _once:
+                    _once.append(1)
+                    pid = db._conn.get_backend_pid() if hasattr(db._conn, "get_backend_pid") \
+                        else db._conn.info.backend_pid
+                    c = db.psycopg2.connect(PG)
+                    c.cursor().execute("SELECT pg_terminate_backend(%s)", (pid,))
+                    c.close()
+                return real(uid, cost)
+            with mock.patch.object(db, "_take", cut):
+                self.assertEqual(send()[0], 200)
+            self.assertLess(self.balance(), before)
+        self.assertEqual((len(db.list_bets("guest1")), len(db.list_parlays("guest1"))), (2, 1))
 
 
 if __name__ == "__main__":
