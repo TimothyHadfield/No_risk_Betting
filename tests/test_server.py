@@ -426,5 +426,29 @@ class LoginLimit(ServerCase):
             self.assertEqual(self.tries(40, "right-pass"), [200] * 40)
 
 
+class ChosenResult(ServerCase):
+    def place(self):
+        other = "KXNBAGAME-27JAN04ATLPHI-PHI"
+        self.add(other, "Philadelphia")
+        bet = self.bet(contracts=100)[1]["bet"]["id"]
+        parlay = self.post("/api/parlays", {"stake": 10, "legs": [
+            {"ticker": DEN, "side": "yes"}, {"ticker": other, "side": "yes"}]}, uid="guest1")[1]["parlay"]["id"]
+        return "/api/bets/%d/force_settle" % bet, "/api/parlays/%d/force_settle" % parlay
+
+    def test_refused_on_the_live_site(self):
+        bet, parlay = self.place()
+        before = self.balance()
+        self.assertEqual(self.post(bet, {"result": "yes"}, uid="guest1")[0], 403)
+        self.assertEqual(self.post(parlay, {"result": "win"}, uid="guest1")[0], 403)
+        self.assertEqual(self.balance(), before)
+        self.assertEqual(len(db.list_bets("guest1", "open") + db.list_parlays("guest1", "open")), 2)
+
+    def test_works_with_the_demo_switch(self):
+        bet, parlay = self.place()
+        with mock.patch.object(server, "DEMO", True):
+            self.assertEqual(self.post(bet, {"result": "yes"}, uid="guest1")[0], 200)
+            self.assertEqual(self.post(parlay, {"result": "win"}, uid="guest1")[0], 200)
+
+
 if __name__ == "__main__":
     unittest.main()

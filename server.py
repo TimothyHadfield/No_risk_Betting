@@ -35,6 +35,9 @@ DB_FILE = os.environ.get("NRB_DB", "data.db")
 # Comma-separated handles that can moderate (delete any comment). Set in the host.
 ADMIN_HANDLES = {h.strip().lower() for h in
                  os.environ.get("ADMIN_HANDLES", "").split(",") if h.strip()}
+# Testing only: lets a bet be settled at a chosen result. Never set it on the live
+# site, where chosen wins would count on the leaderboard.
+DEMO = os.environ.get("NRB_DEMO") == "1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = {"/": "index.html", "/index.html": "index.html",
           "/app.js": "app.js", "/styles.css": "styles.css"}
@@ -425,6 +428,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_reset(body)
         if path.startswith("/api/bets/") and path.endswith("/close"):
             return self.api_close_bet(self._bet_id(path, "/close"))
+        if path.endswith("/force_settle") and not DEMO:
+            return self._send_json({"error": "Bets settle by themselves."}, 403)
         if path.startswith("/api/bets/") and path.endswith("/force_settle"):
             return self.api_force_settle(self._bet_id(path, "/force_settle"), body)
         if path == "/api/me/profile":

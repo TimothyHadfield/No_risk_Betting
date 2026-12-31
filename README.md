@@ -67,8 +67,9 @@ Then open <http://localhost:8765>. The first few seconds load live markets in th
 background.
 
 - **Browse** — categories + search over live Kalshi markets; click YES/NO to bet.
-- **Portfolio** — open positions with live mark-to-market P&L; "Sell" to close,
-  "Settle▸" is a demo helper to settle a market immediately at a chosen outcome.
+- **Portfolio** — open positions with live mark-to-market P&L; "Sell" to close.
+  Bets settle by themselves. (`NRB_DEMO=1` lets a local test server settle a bet at a
+  chosen outcome through `/force_settle`; never set it on the live site.)
 - **Analytics** — P&L/ROI plus Brier, log-loss, and your calibration curve.
 
 Data persists in `data.db` (SQLite). Use **Reset** in the header to wipe bets and

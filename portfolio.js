@@ -212,7 +212,6 @@
           foot = `
             <div class="pf-parlay-foot">
               ${state}
-              <button class="btn btn-ghost pf-parlay-settle" data-id="${fmt.esc(p.id)}" title="Demo: force-settle now">Settle&#9656;</button>
             </div>`;
         } else {
           const won = Number(p.payout) > 0;
@@ -252,39 +251,6 @@
 
       wrap.querySelectorAll(".pf-leg-name").forEach((a) =>
         a.addEventListener("click", () => NRB.openMarket(a.dataset.ticker)));
-      wrap.querySelectorAll(".pf-parlay-settle").forEach((btn) =>
-        btn.addEventListener("click", () => this.settleParlay(btn.dataset.id, btn)));
-    },
-
-    async settleParlay(id, btn) {
-      const result = await NRB.sheet.choice({
-        title: "Settle parlay", message: "Record the real outcome for this parlay.",
-        options: [
-          { label: "Won", value: "win", style: "primary" },
-          { label: "Lost", value: "lose", style: "danger" },
-        ],
-      });
-      if (result == null) return;
-      if (btn) { btn.disabled = true; btn.textContent = "Settling…"; }
-      try {
-        const res = await NRB.api("/api/parlays/" + encodeURIComponent(id) + "/force_settle", {
-          method: "POST",
-          body: { result },
-        });
-        if (!res || res.ok === false) {
-          NRB.toast((res && res.error) || "Couldn't settle that parlay.");
-          if (btn) { btn.disabled = false; btn.innerHTML = "Settle&#9656;"; }
-          return;
-        }
-        const p = res.parlay || {};
-        const pnl = p.realized_pnl != null ? ` · ${fmt.signed(p.realized_pnl)}` : "";
-        NRB.toast(`Parlay ${result === "win" ? "WON" : "LOST"}${pnl}`);
-        await NRB.refreshAccount();
-        await this.load();
-      } catch (e) {
-        NRB.toast("Couldn't settle that parlay.");
-        if (btn) { btn.disabled = false; btn.innerHTML = "Settle&#9656;"; }
-      }
     },
 
     renderOpen(open) {
@@ -314,7 +280,6 @@
             <td class="tnum">${signedCell(pnl)}</td>
             <td class="pf-actions">
               <button class="btn pf-sell" data-id="${fmt.esc(b.id)}">Sell</button>
-              <button class="btn btn-ghost pf-settle" data-id="${fmt.esc(b.id)}" title="Demo: force-settle now">Settle&#9656;</button>
               ${shareBtn(b)}
             </td>
           </tr>`;
@@ -338,8 +303,6 @@
         a.addEventListener("click", () => NRB.openMarket(a.dataset.ticker)));
       wrap.querySelectorAll(".pf-sell").forEach((btn) =>
         btn.addEventListener("click", () => this.sell(btn.dataset.id, btn)));
-      wrap.querySelectorAll(".pf-settle").forEach((btn) =>
-        btn.addEventListener("click", () => this.settle(btn.dataset.id, btn)));
       wrap.querySelectorAll(".pf-share").forEach((btn) =>
         btn.addEventListener("click", () => this.share(btn)));
     },
@@ -436,37 +399,6 @@
       } catch (e) {
         NRB.toast("Couldn't sell that position.");
         if (btn) { btn.disabled = false; btn.textContent = "Sell"; }
-      }
-    },
-
-    async settle(id, btn) {
-      const result = await NRB.sheet.choice({
-        title: "Settle now", message: "Record the real outcome for this market.",
-        options: [
-          { label: "Yes", value: "yes", style: "primary" },
-          { label: "No", value: "no", style: "danger" },
-        ],
-      });
-      if (result == null) return;
-      if (btn) { btn.disabled = true; btn.textContent = "Settling…"; }
-      try {
-        const res = await NRB.api("/api/bets/" + encodeURIComponent(id) + "/force_settle", {
-          method: "POST",
-          body: { result },
-        });
-        if (!res || res.ok === false) {
-          NRB.toast((res && res.error) || "Couldn't settle that position.");
-          if (btn) { btn.disabled = false; btn.innerHTML = "Settle&#9656;"; }
-          return;
-        }
-        const b = res.bet || {};
-        const pnl = b.realized_pnl != null ? ` · realized ${fmt.signed(b.realized_pnl)}` : "";
-        NRB.toast(`Settled ${result.toUpperCase()}${pnl}`);
-        await NRB.refreshAccount();
-        await this.load();
-      } catch (e) {
-        NRB.toast("Couldn't settle that position.");
-        if (btn) { btn.disabled = false; btn.innerHTML = "Settle&#9656;"; }
       }
     },
 
