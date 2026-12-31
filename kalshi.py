@@ -148,19 +148,31 @@ def fetch_events_page(status="open", cursor="", limit=200):
     })
 
 
-def fetch_market(ticker):
+def fetch_market(ticker, archive=False):
     """Return a normalized single market (live), or None if unavailable.
+
+    With `archive`, a market Kalshi no longer lists (404) is looked up among the
+    settled ones it moves to /historical/ after some weeks. That copy is marked
+    `archived` and is for settling only: it can't be traded.
 
     Catches *all* network errors (HTTP 4xx/5xx, timeouts, DNS / connection
     resets) so a transient hiccup yields None for the caller to fall back on,
     rather than propagating an exception up into the request handler.
     """
+    path, archived = f"/markets/{urllib.parse.quote(ticker)}", False
     try:
-        data = _get(f"/markets/{urllib.parse.quote(ticker)}")
+        try:
+            data = _get(path)
+        except urllib.error.HTTPError as e:
+            if e.code != 404 or not archive:
+                return None
+            data, archived = _get("/historical" + path), True
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         return None
     m = data.get("market")
-    return normalize_market(m) if m else None
+    if not m:
+        return None
+    return dict(normalize_market(m), archived=True) if archived else normalize_market(m)
 
 
 def fetch_candlesticks(series_ticker, ticker, period_interval, start_ts, end_ts):
@@ -507,6 +519,35 @@ def _spread_team(yes_sub):
     return s.strip()
 
 
+def _line_unit(yes_sub):
+    """The unit word in a total's subtitle ('Over 41.5 points' -> 'points'), or ''."""
+    s = (yes_sub or "").lower()
+    return next((u for u in ("runs", "goals", "points", "maps", "sets", "games", "rounds")
+                 if u in s), "")
+
+
+def outcome_labels(m, side):
+    """Every text the app shows for backing `side` of a market, the plain one first
+    (detail.js selectedName / sideName build the same texts)."""
+    name, line = m.get("yes_sub_title") or m["title"], m.get("floor_strike")
+    yes = side == "yes"
+    if yes:
+        labels = [name, name + " — Yes", "Yes"]
+    else:
+        # Kalshi's no_sub_title usually repeats the YES name, which would read as
+        # backing the team the bet is against
+        no = m.get("no_sub_title")
+        labels = [no if no and no != m.get("yes_sub_title") else "No", name + " — No", "No"]
+    if line is not None:
+        line = "%.10g" % _f(line)
+        if name.split(":", 1)[-1].strip().lower().startswith("over "):
+            total = "%s %s %s" % ("Over" if yes else "Under", line, _line_unit(name))
+            labels.insert(1 if yes else 0, total.strip())
+        else:
+            labels.append("%s %s by %s+" % (_spread_team(name), "to win" if yes else "not to win", line))
+    return labels
+
+
 def _normalize_spread(ev):
     """Group a spread event's rungs by team (each team -> ascending lines)."""
     groups, order = {}, []
@@ -537,15 +578,7 @@ def _normalize_total(ev):
     rungs.sort(key=lambda x: x["line"])
     if not rungs:
         return None
-    unit = ""
-    for r in rungs:
-        s = (r["yes_sub_title"] or "").lower()
-        for u in ("runs", "goals", "points", "maps", "sets", "games", "rounds"):
-            if u in s:
-                unit = u
-                break
-        if unit:
-            break
+    unit = next(filter(None, (_line_unit(r["yes_sub_title"]) for r in rungs)), "")
     return {"event_ticker": ev.get("event_ticker"),
             "title": ev.get("title"), "unit": unit, "rungs": rungs}
 

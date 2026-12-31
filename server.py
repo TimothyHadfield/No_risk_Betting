@@ -70,15 +70,17 @@ _LB_TTL = 30.0
 _BLOCKED_WORDS = {"nigger", "faggot", "kike", "chink", "retard", "rape"}
 
 
-def _rate_ok(key, limit, window):
+def _rate_ok(key, limit, window, count=True):
     """True if this hit is allowed; False once `key` exceeds `limit` hits in the
-    last `window` seconds."""
+    last `window` seconds. With count=False it only looks."""
     now = time.time()
     with _rl_lock:
         hits = [t for t in _rl_hits.get(key, ()) if now - t < window]
         if len(hits) >= limit:
             _rl_hits[key] = hits
             return False
+        if not count:
+            return True
         hits.append(now)
         _rl_hits[key] = hits
         # opportunistic cleanup so the dict can't grow unbounded
@@ -109,14 +111,16 @@ def _clamp_prob(v):
     return p
 
 
-def live_market(ticker, max_age=_MKT_TTL):
+def live_market(ticker, max_age=_MKT_TTL, archive=False):
+    """`archive` (settling only) also finds markets Kalshi has moved to its archive.
+    Those aren't cached, so nothing else can price or place a bet on one."""
     now = time.time()
     with _mkt_lock:
         hit = _mkt_cache.get(ticker)
         if hit and now - hit[1] < max_age:
             return hit[0]
-    m = kalshi.fetch_market(ticker)
-    if m:
+    m = kalshi.fetch_market(ticker, archive=archive)
+    if m and not m.get("archived"):
         with _mkt_lock:
             _mkt_cache[ticker] = (m, now)
     return m
@@ -147,7 +151,7 @@ def enrich_open_bet(b):
 
 def settle_if_resolved(b):
     """If the underlying market has resolved, settle the bet. Returns bool."""
-    m = live_market(b["ticker"], max_age=5.0)
+    m = live_market(b["ticker"], max_age=5.0, archive=True)
     if not m:
         return False
     result = (m["result"] or "").lower()
@@ -180,7 +184,7 @@ def settle_parlays_if_resolved():
         for lg in legs:
             if lg["status"] != "open":
                 continue
-            m = live_market(lg["ticker"], max_age=10.0)
+            m = live_market(lg["ticker"], max_age=10.0, archive=True)
             res = (m["result"] or "").lower() if m else ""
             if res in ("yes", "no"):
                 won = (res == lg["side"])
@@ -479,11 +483,13 @@ class Handler(BaseHTTPRequestHandler):
         """If the client IP exceeds the limit for `bucket`, send 429 and return
         True (caller should return immediately)."""
         if not _rate_ok(f"{bucket}:{self._client_ip()}", limit, window):
-            self._send_json(
-                {"error": "Too many attempts. Please wait a few minutes and try again."},
-                429)
+            self._send_too_many()
             return True
         return False
+
+    def _send_too_many(self):
+        self._send_json(
+            {"error": "Too many attempts. Please wait a few minutes and try again."}, 429)
 
     def _anon_uid(self):
         """The raw per-browser id from the X-User-Id header (no session)."""
@@ -734,17 +740,12 @@ class Handler(BaseHTTPRequestHandler):
         if not qd.get("ok"):
             return self._send_json({"error": qd.get("reason", "no fill")}, 400)
 
-        # the human-readable outcome the user actually backed (e.g. a team /
-        # candidate name for "yes", or "No" for the no side of a threshold market).
-        # The client may pass an explicit label (e.g. "Under 7.5 runs" for a
-        # total's No side, where the market subtitle would otherwise mislead).
-        custom = (body.get("outcome_name") or "").strip()
-        if custom:
-            outcome_name = custom[:120]
-        elif side == "yes":
-            outcome_name = m.get("yes_sub_title") or m["title"]
-        else:
-            outcome_name = m.get("no_sub_title") or "No"
+        # the human-readable outcome the user actually backed (e.g. a team name, or
+        # "Under 7.5 runs" for a total's No side). It shows in the public feed, so
+        # the sent text only counts if it's one the app itself makes for this market.
+        labels = kalshi.outcome_labels(m, side)
+        sent = body.get("outcome_name")
+        outcome_name = sent if sent in labels else labels[0]
         bet_id = db.place_bet(uid, {
             "ticker": ticker, "event_ticker": m["event_ticker"],
             "title": m["title"], "outcome_name": outcome_name,
@@ -944,8 +945,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         login = (body.get("login") or body.get("email") or "").strip().lower()
         password = body.get("password") or ""
+        # the address above can be made up by the sender, so wrong passwords also
+        # count per name: loose, so a stranger can't easily lock someone out
+        by_name = ("login-name:" + login[:100], 25, 300)
+        if not _rate_ok(*by_name, count=False):
+            return self._send_too_many()
         uid = db.verify_login(login, password)
         if not uid:
+            _rate_ok(*by_name)
             return self._send_json({"error": "Wrong username/email or password."}, 401)
         token = db.create_session(uid)
         p = db.get_profile(uid)

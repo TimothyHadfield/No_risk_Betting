@@ -314,5 +314,117 @@ class BrowserId(ServerCase):
         self.assertEqual(self.get("/api/summary")[0], 200)
 
 
+class PrivateBets(ServerCase):
+    def test_private_bets_are_not_on_the_profile(self):
+        self.bet()
+        token = self.post("/api/auth/signup", {"login": "claude-test", "password": "old-pass",
+                                               "display": "Tester"}, uid="guest1")[1]["token"]
+
+        def profile(private):
+            self.post("/api/me/profile", {"is_public": True, "bets_private": private}, token=token)
+            status, r = self.get("/api/u/Tester")
+            self.assertEqual(status, 200)
+            return len(r["bets"]), len(self.get("/api/feed")[1]["bets"])
+        self.assertEqual(profile(False), (1, 1))
+        self.assertEqual(profile(True), (0, 0))
+        self.assertEqual(profile(False), (1, 1))
+
+
+class ArchivedMarkets(ServerCase):
+    """Kalshi moves old settled markets from /markets/ to /historical/markets/."""
+
+    def archive(self, ticker, name, result):
+        del self.markets[ticker]
+        self.archived[ticker] = raw_market(ticker, name, result=result)
+        server._mkt_cache.clear()
+
+    def test_bet_settles_and_pays_once(self):
+        self.bet(contracts=100)
+        before = self.balance()
+        self.archive(DEN, "Denver", "yes")
+        self.assertEqual(self.post("/api/settle", uid="guest1")[1]["settled"], 1)
+        self.assertEqual(self.post("/api/settle", uid="guest1")[1]["settled"], 0)
+        self.assertAlmostEqual(self.balance(), before + 100)
+
+    def test_parlay_settles_and_pays_once(self):
+        other = "KXNBAGAME-27JAN04ATLPHI-PHI"
+        self.add(other, "Philadelphia")
+        self.post("/api/parlays", {"stake": 10, "legs": [
+            {"ticker": DEN, "side": "yes"}, {"ticker": other, "side": "yes"}]}, uid="guest1")
+        self.archive(DEN, "Denver", "yes")
+        self.archive(other, "Philadelphia", "yes")
+        for _ in range(2):
+            server.settle_parlays_if_resolved()
+        self.assertAlmostEqual(self.balance(), 990 + 40)
+
+    def test_only_a_404_asks_the_archive(self):
+        self.bet()
+        server._mkt_cache.clear()
+        for trouble in (TimeoutError(), urllib.error.HTTPError("x", 503, "busy", {}, None)):
+            self.markets[DEN], self.asked = trouble, []
+            self.assertEqual(self.post("/api/settle", uid="guest1")[1]["settled"], 0)
+            self.assertFalse([p for p in self.asked if p.startswith("/historical/")])
+
+    def test_an_archived_market_cannot_be_bet(self):
+        self.bet()
+        self.archive(DEN, "Denver", "yes")
+        self.archived[DEN]["yes_ask_dollars"] = "0.5000"
+        self.post("/api/settle", uid="guest1")
+        self.assertEqual(self.bet()[0], 404)
+
+
+class OutcomeLabel(ServerCase):
+    """The public feed shows this text, so a sender can't choose it freely."""
+    TOTAL, SPREAD = "KXNFLTOTAL-27JAN03DENNE-41", "KXNFLSPREAD-27JAN03DENNE-DEN7"
+
+    def label(self, sent, **kw):
+        body = {} if sent is None else {"outcome_name": sent}
+        status, r = self.bet(**dict(kw, **body))
+        self.assertEqual(status, 200)
+        return r["bet"]["outcome_name"]
+
+    def test_free_text_is_ignored(self):
+        for sent in ("Buy now at evil.example", "Over 99.5 points", "New England", 7, ["x"], "x" * 500):
+            self.assertEqual(self.label(sent), "Denver")
+        # Kalshi names the backed team on both sides; a No bet isn't on Denver
+        self.assertEqual(self.label("Denver", side="no"), "No")
+        self.assertEqual(self.label(None, side="no"), "No")
+
+    def test_labels_the_app_sends_are_kept(self):
+        self.add(self.TOTAL, "Over 41.5 points", strike=41.5, title="Full Game: over 41.5 points scored?")
+        self.add(self.SPREAD, "Denver wins by over 7 points", strike=7, title="Denver wins by over 7 points?")
+        for ticker, side, text in (
+                (DEN, "yes", "Denver"), (DEN, "no", "No"),
+                (DEN, "yes", "Denver \u2014 Yes"), (DEN, "no", "Denver \u2014 No"),
+                (self.TOTAL, "yes", "Over 41.5 points"), (self.TOTAL, "no", "Under 41.5 points"),
+                (self.SPREAD, "yes", "Denver to win by 7+"), (self.SPREAD, "no", "Denver not to win by 7+")):
+            with self.subTest(text=text):
+                self.assertEqual(self.label(text, ticker=ticker, side=side), text)
+
+    def test_a_total_says_under_even_when_the_text_is_wrong(self):
+        self.add(self.TOTAL, "Over 41.5 points", strike=41.5)
+        self.assertEqual(self.label("junk", ticker=self.TOTAL, side="no"), "Under 41.5 points")
+
+
+class LoginLimit(ServerCase):
+    def tries(self, n, password="wrong", login="claude-test", start=0):
+        return [self.post("/api/auth/login", {"login": login, "password": password},
+                          headers={"X-Forwarded-For": "10.0.0.%d" % (start + i)})[0] for i in range(n)]
+
+    def test_one_name_from_many_addresses(self):
+        db.create_user("claude-test", "right-pass")
+        with mock.patch.object(db, "_PBKDF2_ROUNDS", 1):   # speed only
+            db.set_password(db.user_id_by_login("claude-test"), "right-pass")
+            got = self.tries(30)
+            self.assertEqual(got[:20], [401] * 20)
+            self.assertEqual(got[-3:], [429] * 3)
+            self.assertEqual(self.tries(1, login="someone-else"), [401])
+
+    def test_good_logins_never_count(self):
+        with mock.patch.object(db, "_PBKDF2_ROUNDS", 1):
+            db.create_user("claude-test", "right-pass")
+            self.assertEqual(self.tries(40, "right-pass"), [200] * 40)
+
+
 if __name__ == "__main__":
     unittest.main()

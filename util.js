@@ -974,6 +974,21 @@
     NRB.go(NRB.current.name || "browse", NRB.current.params);
   }
 
+  // Logging in replaces the guest id, the only key to the bets placed as a guest.
+  let guestSaidOk = null;
+  async function okToLeaveGuestBets() {
+    if (guestSaidOk === getUid()) return true;   // already asked (e.g. a mistyped password)
+    const [b, p] = await Promise.all([NRB.api("/api/bets"), NRB.api("/api/parlays")]);
+    const open = [...(b.bets || []), ...(p.parlays || [])].some((x) => x.status === "open");
+    if (!open) return true;
+    const ok = await NRB.sheet.confirm({
+      message: "You have bets as a guest on this device. They won't move to this account. Log in anyway?",
+      confirmText: "Log in",
+    });
+    if (ok) guestSaidOk = getUid();
+    return ok;
+  }
+
   async function authSubmit() {
     const login = ($("auth-login").value || "").trim();
     const pass = $("auth-pass").value || "";
@@ -985,8 +1000,11 @@
     if (authMode === "signup" && !display) {
       return setErr("auth-error", "Choose a display name (this is what other people see).");
     }
-    const btn = $("auth-submit"); btn.disabled = true;
+    const btn = $("auth-submit");
+    if (btn.disabled) return;   // Enter while the last try is still going
+    btn.disabled = true;
     try {
+      if (authMode !== "signup" && !(await okToLeaveGuestBets())) return;   // signing up keeps them
       let r;
       if (authMode === "signup") r = await NRB.auth.signup(login, pass, display);
       else if (authMode === "recovery") r = await NRB.auth.recover(login, code, pass);

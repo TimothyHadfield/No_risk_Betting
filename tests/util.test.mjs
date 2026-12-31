@@ -64,6 +64,48 @@ test("a bet refused by an ended login is not placed again as a guest", async () 
   assert.ok(p.open());
 });
 
+// a guest types a name and password and taps Log in; answers = what they pick in the warning
+async function guestLogin({ bets = [], parlays = [], answers = [], mode = "login", wrong = 0 }) {
+  const p = page({ nrb_uid: "guest1" }, (r) => r.path === "/api/bets" ? { bets } : r.path === "/api/parlays" ? { parlays }
+    : /login|recover/.test(r.path) ? (wrong-- > 0 ? { error: "Wrong username/email or password." } : { ok: true, token: "t", user_id: "acct", login: "tim" })
+    : { balance: 1000 });
+  const asked = [];
+  p.NRB.sheet.confirm = async (o) => { asked.push(o.message); return answers.shift(); };
+  p.NRB.authUI.open(mode);
+  for (const id of ["auth-login", "auth-pass", "auth-code"]) p.$(id).value = "secret1";
+  const tap = () => { for (const id of ["auth-pass", "auth-code"]) p.$(id).value = "secret1"; return p.$("auth-submit").on.click(); };
+  return { ...p, asked, tap, tries: () => p.sent.filter((r) => /login|recover/.test(r.path)).length };
+}
+
+test("logging in with open guest bets asks first, and Cancel keeps the guest", async () => {
+  for (const have of [{ bets: [{ status: "open" }] }, { parlays: [{ status: "open" }] }]) {
+    for (const mode of ["login", "recovery"]) {
+      const p = await guestLogin({ ...have, mode, answers: [false, true] });
+      await p.tap();
+      assert.deepEqual(p.asked, ["You have bets as a guest on this device. They won't move to this account. Log in anyway?"]);
+      assert.equal(p.tries(), 0);
+      assert.equal(p.store.get("nrb_uid"), "guest1");
+      assert.ok(p.open() && !p.$("auth-submit").disabled);
+      await p.tap();
+      assert.equal(p.store.get("nrb_uid"), "acct");
+    }
+  }
+});
+
+test("a mistyped password doesn't ask twice", async () => {
+  const p = await guestLogin({ bets: [{ status: "open" }], answers: [true], wrong: 1 });
+  await p.tap(); await p.tap();
+  assert.equal(p.asked.length, 1);
+  assert.equal(p.store.get("nrb_uid"), "acct");
+});
+
+test("no open guest bets: no question", async () => {
+  const p = await guestLogin({ bets: [{ status: "settled" }] });
+  await p.tap();
+  assert.equal(p.asked.length, 0);
+  assert.equal(p.store.get("nrb_uid"), "acct");
+});
+
 test("a guest is never asked to sign in", async () => {
   const p = page({ nrb_uid: "guest1" }, () => ({ balance: 1000 }));
   assert.equal((await p.NRB.api("/api/summary")).balance, 1000);

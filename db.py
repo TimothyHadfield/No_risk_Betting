@@ -1092,10 +1092,12 @@ def public_feed(limit=80):
 
 @_with_retry
 def public_bets_for_user(uid, limit=50):
+    # same two switches as public_feed: "make my bets private" hides them here too
     with _lock:
         return _query(
             f"SELECT {_FEED_COLS} FROM bets b LEFT JOIN profiles p ON b.user_id = p.user_id "
             "WHERE b.user_id = ? AND b.hidden = 0 "
+            "AND (p.bets_private IS NULL OR p.bets_private = 0) "
             "ORDER BY b.placed_at DESC LIMIT ?", (uid, limit))
 
 
