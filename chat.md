@@ -17,3 +17,10 @@ Earlier history (2026-06 to 2026-07-19) is in `docs/archive/progress-2026-09-21.
 - **Corrected:** a not-a-number single bet only gave a server error on the old code; the parlay stake and the reset amount were the ones that reached the database. The first game rule treated two state elections as one game; `b0127cc` fixes that, checked on all 17,546 open events.
 - **Verified how:** both suites pass; after each push the live site answered and served the new `sw.js`. Local server with a throwaway database and real odds, Safari's engine at 393 px and 1440 px: Portfolio without Settle buttons, the slip refusing a second pick from one game, and an ended login opening the sign-in box; no page errors, no sideways scroll.
 - **Open:** see NOT verified in `PROGRESS.md` (Postgres, login limit behind the proxy). Tim may want the Settle buttons or same-game parlays back: revert those commits.
+
+## 2026-12-31 · Postgres tests, ties, late Sell (builder `fix-betting`, SW v51)
+- **Asked:** run the server tests on real Postgres at every push; Sell must not pay $0 on a decided market; settle Kalshi ties; a fitting message for two answers to one question.
+- **Built:** `.github/workflows/tests.yml`, 13 more server tests (50), `kalshi.contract_pays` and `same_pick`, `tied` parlay legs. Commits `99170e0`, `642d295`, `0d2b89a`.
+- **Found:** the earlier fixes had no SQL problem on Postgres 17 or 18. Kalshi marks a tie `scalar` with a $0.50 value for both teams (Baltimore at Pittsburgh, 12-20); cancelled matches pay a "fair price" the same way.
+- **Verified how:** new tests failed on the old code first; 50/50 on Postgres 18. Local server, throwaway database, bets on that real tied game and a cancelled tennis match: 100 contracts paid $50 and $66, a parlay of both paid $13.20 of $40. The Sell refusal and "Settled" were checked at 393 px and 1440 px, no page errors.
+- **Open:** NOT verified in `PROGRESS.md`. Undoing "one pick per game" now also touches the `same_pick` part of `0d2b89a`.

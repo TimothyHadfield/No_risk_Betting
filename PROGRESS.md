@@ -17,6 +17,7 @@ _Measured 2026-09-21: branch `main` clean and even with `origin/main`. Last code
 | Home-screen icon | Fixed 2026-10-17 | iPhones ignore an SVG apple-touch-icon, so added `apple-touch-icon.png` (180px, same design as `icon.svg`, square corners) and pointed the link + manifest at it; `sw.js` now `nrb-shell-v43`. |
 | New-user fixes | live 2026-12-30, `sw.js` `nrb-shell-v44` | Phone: "Create account / Sign in" shows in full (a later CSS rule kept the top tabs on, squeezing it); the open parlay slip sits above the bottom bars, so "Clear slip" can be tapped. Browser Back steps through views instead of leaving (`NRB.go` adds a history step, `NRB.back` is for in-page arrows, `popstate` closes open panels). Check: `node docs/phone-check.mjs` (own server, throwaway database). |
 | Code-review fixes (2026-12-31) | live, `sw.js` `nrb-shell-v50` | All 11 findings of the review, tests first (`tests/`). Not-a-number amounts refused · equity log writes only on a 1¢ change or hourly, and only for users who bet · placing is one transaction · an account's browser id needs a session (401 → sign-in box) · long-archived markets still settle · private bets stay private everywhere · No labels checked by the server · login limit counts wrong passwords only, per name · guests are warned before logging in hides open guest bets. Two that Tim may object to, each its own commit, `git revert` undoes one: **Settle buttons removed** (`bbc0dcd`), **one pick per game in a parlay** (`3c47755` + the `game_key` part of the v50 commit). |
+| Ties, late Sell, Postgres tests (2026-12-31) | live, `sw.js` `nrb-shell-v51` | A tie or cancelled game settles at Kalshi's own payout (`settlement_value`, $0.50 for an NFL tie) and reads "Settled"; it counts as neither win nor loss · Sell on a closed or decided market is refused ("This market is closed. Your bet will settle by itself soon.") instead of paying $0 · two answers to one non-game question: "Pick one answer per question in a parlay." · the server tests run on Postgres 18 on GitHub at every push (`tests.yml`). Commit `0d2b89a`. |
 | **Public launch / promotion** | **BLOCKED on Tim** | Kalshi's Data Terms restrict public display/redistribution of their market data without written consent. Tim has to ask Kalshi for permission or a data license and review ESPN's terms (ESPN endpoints are unofficial). Claude can't do this. Personal/educational use is fine meanwhile. |
 | Core app (markets, detail, betting w/ honest fills, parlays, predict-then-bet, Forecasting Score, search, light/dark, PWA) | live | Built 2026-06; verified headless/API then (see archive). |
 | Hosting | live | https://no-risk-betting.onrender.com · Render free web service (Dockerfile) + Neon free Postgres. Pushing `main` auto-deploys. |
@@ -47,7 +48,7 @@ _Measured 2026-09-21: branch `main` clean and even with `origin/main`. Last code
 - Kalshi data-license blocker: the old notes said "Keep reminding him of this — it's the gating item, not any code." Tim has NOT accepted this risk, so raise it when public launch or promotion comes up, not in every reply.
 - Explain Git/hosting steps simply when Tim has to do them himself.
 - "Always test new endpoints live after deploy."
-- Bump `CACHE` in `sw.js` on every shell change, and add any new JS/CSS file to its `SHELL` list. (Currently `nrb-shell-v50`.)
+- Bump `CACHE` in `sw.js` on every shell change, and add any new JS/CSS file to its `SHELL` list. (Currently `nrb-shell-v51`.)
 - Vocabulary: he often says "do all of the above" or "pick the next N and do them autonomously".
 
 ## Traps / rules that bite
@@ -69,6 +70,7 @@ _Measured 2026-09-21: branch `main` clean and even with `origin/main`. Last code
 - Illiquid long-shots whose only ask is the $1.00 placeholder showed 100% / 1.00x. Use `NRB.odds.chance(m)` for every displayed %/odds. The buy math still uses the real ask.
 - `util.js` `drawerAction` home/community/account branches are dead but harmless (drawer slimmed 2026-06-27).
 - `kalshi.game_key` says which events are one game (league from `FEATURED_SERIES` + the date-and-teams part of the ticker). Elections use the same ticker shape, so an unknown league only groups its own GAME/MATCH/SPREAD/TOTAL lines. Checked against all 17,546 open events on 2026-12-31. `util.js` `slipGame` is only a shortcut for the usual cases.
+- Kalshi's `result` can be `scalar` (tie, cancelled game): then `settlement_value_dollars` is what a Yes pays. Use `kalshi.contract_pays(m, side)`, never `result == side`. Such a bet is stored as `settled` with an empty `result`; a parlay leg gets status `tied` with the paid amount in `result`, and the parlay payout is multiplied by it.
 - `/force_settle` answers 403 unless `NRB_DEMO=1`. Never set that on Render.
 - The memory `always-push-to-site` says "stage everything". Global rule wins: stage by explicit path.
 
@@ -110,9 +112,10 @@ _Measured 2026-09-21: branch `main` clean and even with `origin/main`. Last code
 - Neon schema migrations were "verified against live Neon" 2026-06-26/27 only. The 07-17/19 commits appear to add no DB columns (siblings status/result and rules_primary are API/normalize fields). That's reasoned, not measured.
 - Kalshi research items marked "inferred" (e.g. Kalshi's exact tab labels) · needs a hands-on screenshot pass.
 - Legal status of Kalshi/ESPN data use for a public site · needs Tim (see Status).
-- The 2026-12-31 fixes on Postgres: the tests run on SQLite only (`psycopg2` isn't installed here). The SQL uses the same helpers as before, and the live site answers after each deploy, but no bet was placed there.
+- The live database itself: the tests pass on Postgres 17 and 18 on GitHub, but no bet was placed on the live site, and its Postgres version isn't recorded anywhere (18 is likely, Neon's default when it was set up).
+- Seen, not changed (display only): an open parlay with a tied leg still shows the full "win $40.00", though the tie halves it; a bet on a closed market shows value $0.00 until it settles.
+- A parlay with a tied leg is paid by multiplying the leg's value in. That rule comes from secondary guides, not Kalshi's own rulebook.
 - The login limit's per-visitor part behind Render's proxy (`x-forwarded-for`) · not checked live.
-- Found, not fixed: "Sell" on a market that has a result but isn't settled here yet uses a $0 bid, so a winning bet could be sold for $0 (read in the code). A Kalshi tie (pays $0.50) probably never settles here, because its result is neither yes nor no (not tested).
 
 ## Rejected / parked
 - ~~Separate "Live now" section~~ · 2026-06-27 · Tim didn't want it. Live games are highlighted red instead.
@@ -143,5 +146,5 @@ _Measured 2026-09-21: branch `main` clean and even with `origin/main`. Last code
 - API (full notes in archive): `/healthz`, `/api/categories`, `/api/markets`, `/api/home`, `/api/market/{ticker}` (siblings, exclusive, status/result), `/api/history`, `/api/lines`, `/api/game`, `/api/quote`, `/api/bets` (+`/{id}/close`, `/force_settle`, `/public`), `/api/settle`, `/api/parlays`, `/api/account`, `/api/summary` (+unread), `/api/account/reset`, `/api/analytics?season=`, `/api/seasons`, `/api/auth/{signup,login,request-reset,recover,password,delete,logout,me}`, `/api/me/profile`, `/api/u/{handle}`, `/api/leaderboard`, `/api/feed`, `/api/comments` (+`/all`, `/{id}/delete`, `/{id}/report`), `/api/reactions`, `/api/alerts` (+`/{id}/delete`), `/api/notifications` (+`/read`, `/{id}/delete`).
 - Env (set in Render): `DATABASE_URL`, `BREVO_API_KEY`, `BREVO_SENDER`, optional `ADMIN_HANDLES`. Local: `PORT` (8765), `HOST` (0.0.0.0), `NRB_DB` (data.db), `NRB_DEMO=1` (testing only: allows `/force_settle`).
 - Run: `python server.py` → http://localhost:8765 (background option).
-- Tests: `python -m unittest discover -s tests` (37, ~45 s; the real server on a throwaway SQLite file, Kalshi stubbed) and `node --test tests/util.test.mjs` (7; sign-in and slip). Both passed 2026-12-31. Screens: `node docs/phone-check.mjs`.
+- Tests: `python -m unittest discover -s tests` (50, one Postgres-only; the real server on a throwaway SQLite file, Kalshi stubbed) and `node --test tests/util.test.mjs` (7; sign-in and slip). GitHub runs both at every push, on Postgres 18 and SQLite. All passed 2026-12-31. Screens: `node docs/phone-check.mjs`.
 - Live: https://no-risk-betting.onrender.com · hosting: Render free + Neon free Postgres · repo: github.com/TimothyHadfield/No_risk_Betting (public).

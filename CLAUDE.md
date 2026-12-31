@@ -32,7 +32,8 @@ handoff file and wins over this one. Session log: `chat.md`. Old detail: `docs/a
 ## Checks
 - **Tests, before every push:** `python -m unittest discover -s tests` (real handler, throwaway
   SQLite, Kalshi stubbed) and `node --test tests/util.test.mjs` (login behavior, no browser).
-  Postgres is not covered: keep SQL to what `db.py`'s helpers translate.
+  `.github/workflows/tests.yml` runs both on every push, the server tests on Postgres 18 too
+  (`NRB_TEST_DATABASE_URL`, localhost only: it wipes that database before each test).
 - Syntax: `node --check <file>.js` for each JS file; `python -c "import ast,sys;ast.parse(open(sys.argv[1]).read())" server.py`.
 - Visual: `node ~/.claude/tools/phone-view.mjs http://127.0.0.1:8118/ --out shot.png` (+ `--desktop`).
   Drive views with `--eval` (e.g. `NRB.go("profile")`), since most screens are reached by JS.
