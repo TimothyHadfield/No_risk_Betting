@@ -13,6 +13,7 @@ PRIVATE / PERSONAL USE ONLY -- see the data-terms note in kalshi.py.
 """
 
 import json
+import math
 import os
 import re
 import threading
@@ -88,13 +89,20 @@ def _rate_ok(key, limit, window):
         return True
 
 
+def _number(v):
+    """A sent value as a float, or None if it isn't a real number. "nan" and "inf"
+    parse as floats but slip through every later comparison, so they're refused."""
+    try:
+        n = float(v)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return n if math.isfinite(n) else None
+
+
 def _clamp_prob(v):
     """Validate an optional user forecast probability (0..1). Returns None if absent/invalid."""
-    try:
-        if v is None or v == "":
-            return None
-        p = float(v)
-    except (TypeError, ValueError):
+    p = _number(v)
+    if p is None:
         return None
     if p <= 0 or p >= 1:
         return max(0.01, min(0.99, p)) if 0 <= p <= 1 else None
@@ -251,7 +259,7 @@ def positions_poller():
                 settle_if_resolved(b)
             settle_parlays_if_resolved()
             check_price_alerts()
-            for uid in db.all_user_ids():
+            for uid in db.betting_user_ids():
                 db.record_equity(uid, current_equity(uid))
         except Exception as e:
             print("poller error:", e)
@@ -268,7 +276,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- helpers ----
     def _send_json(self, obj, status=200):
-        body = json.dumps(obj).encode("utf-8")
+        # browsers can't read NaN/Infinity, so fail this one request instead of sending it
+        body = json.dumps(obj, allow_nan=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -688,10 +697,7 @@ class Handler(BaseHTTPRequestHandler):
     def api_quote(self, q):
         ticker = q.get("ticker", [""])[0]
         side = q.get("side", ["yes"])[0]
-        try:
-            contracts = float(q.get("contracts", ["0"])[0])
-        except ValueError:
-            contracts = 0
+        contracts = _number(q.get("contracts", ["0"])[0]) or 0
         if not ticker or contracts <= 0 or side not in ("yes", "no"):
             return self._send_json({"ok": False, "reason": "bad parameters"}, 400)
         m = live_market(ticker, max_age=5.0)
@@ -703,10 +709,7 @@ class Handler(BaseHTTPRequestHandler):
     def api_place_bet(self, body):
         ticker = body.get("ticker")
         side = (body.get("side") or "").lower()
-        try:
-            contracts = float(body.get("contracts", 0))
-        except (TypeError, ValueError):
-            contracts = 0
+        contracts = _number(body.get("contracts", 0)) or 0
         if not ticker or side not in ("yes", "no") or contracts <= 0:
             return self._send_json({"error": "bad parameters"}, 400)
 
@@ -803,10 +806,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---- API: parlays ----
     def api_create_parlay(self, body):
         legs_in = body.get("legs") or []
-        try:
-            stake = float(body.get("stake", 0))
-        except (TypeError, ValueError):
-            stake = 0
+        stake = _number(body.get("stake", 0)) or 0
         if len(legs_in) < 2:
             return self._send_json({"error": "A parlay needs at least 2 legs."}, 400)
         if stake <= 0:
@@ -1293,9 +1293,8 @@ class Handler(BaseHTTPRequestHandler):
         side = (body.get("side") or "yes").strip().lower()
         if not ticker or side not in ("yes", "no"):
             return self._send_json({"error": "bad parameters"}, 400)
-        try:
-            target = float(body.get("target"))
-        except (TypeError, ValueError):
+        target = _number(body.get("target"))
+        if target is None:
             return self._send_json({"error": "Enter a target percentage."}, 400)
         if not (0.0 < target < 1.0):
             return self._send_json({"error": "Target must be between 1% and 99%."}, 400)
@@ -1339,9 +1338,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_reset(self, body):
         uid = self._uid()
-        try:
-            starting = float(body.get("starting", db.DEFAULT_STARTING_BALANCE))
-        except (TypeError, ValueError):
+        starting = _number(body.get("starting"))
+        if starting is None:
             starting = db.DEFAULT_STARTING_BALANCE
         db.reset_account(uid, starting)
         self._send_json({"ok": True, "account": db.get_account(uid)})

@@ -180,6 +180,7 @@ def init(db_path=DB_PATH):
     global _conn, DB_PATH
     DB_PATH = db_path
     _conn = _connect()
+    _last_equity.clear()
     # Backend-specific column types: auto-increment PK and floating point.
     pk = "BIGSERIAL PRIMARY KEY" if USE_PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
     num = "DOUBLE PRECISION" if USE_PG else "REAL"
@@ -532,9 +533,14 @@ def reset_account(uid, starting=DEFAULT_STARTING_BALANCE):
 
 
 @_with_retry
-def all_user_ids():
+def betting_user_ids():
+    """Accounts that ever placed a bet or parlay. Everyone who only looked (and every
+    bot) has an account row too, but their equity never moves off the start."""
     with _lock:
-        return [r["user_id"] for r in _query("SELECT user_id FROM accounts")]
+        return [r["user_id"] for r in _query(
+            "SELECT a.user_id FROM accounts a "
+            "WHERE EXISTS (SELECT 1 FROM bets b WHERE b.user_id = a.user_id) "
+            "OR EXISTS (SELECT 1 FROM parlays p WHERE p.user_id = a.user_id)")]
 
 
 # ---- accounts / login (optional cross-device sync) -----------------------
@@ -730,6 +736,7 @@ def delete_user(uid):
         _exec("DELETE FROM accounts WHERE user_id = ?", (uid,))
         _exec("DELETE FROM users WHERE user_id = ?", (uid,))
         _commit()
+        _last_equity.pop(uid, None)
 
 
 @_with_retry
@@ -823,12 +830,30 @@ def resolve_bet(bet_id, status, result, payout, realized_pnl, credit_uid=None, c
 
 # ---- equity history ------------------------------------------------------
 
+EQUITY_EVERY = 3600.0   # an unchanged balance still gets a point this often
+_last_equity = {}       # uid -> (season, equity, ts) of the newest stored row
+
+
 @_with_retry
 def record_equity(uid, equity):
+    """Add a point to the equity chart, but only when it moved by a cent or an hour
+    has passed: the poller asks every 25 s and the free database is small."""
     with _lock:
+        now, season = time.time(), _account_season(uid)
+        last = _last_equity.get(uid)
+        if last is None:   # first time since the server started
+            row = _query_one("SELECT season, equity, ts FROM equity_history "
+                             "WHERE user_id = ? ORDER BY ts DESC LIMIT 1", (uid,))
+            last = (row["season"], row["equity"], row["ts"]) if row else None
+        if last and last[0] == season and round(abs(equity - last[1]), 4) < 0.01 \
+                and now - last[2] < EQUITY_EVERY:
+            _last_equity[uid] = last
+            _commit()      # don't leave the reads' transaction open
+            return
         _exec("INSERT INTO equity_history (user_id, ts, equity, season) VALUES (?,?,?,?)",
-              (uid, time.time(), equity, _account_season(uid)))
+              (uid, now, equity, season))
         _commit()
+        _last_equity[uid] = (season, equity, now)
 
 
 @_with_retry
