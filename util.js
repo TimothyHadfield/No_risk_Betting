@@ -32,10 +32,9 @@
     const b = document.getElementById("net-banner");
     if (b) b.classList.toggle("hidden", !show);
   }
-  NRB.api = async function (path, opts) {
-    opts = opts || {};
-    opts.headers = Object.assign({ "X-User-Id": getUid() }, opts.headers || {});
-    const tok = getToken();
+  NRB.api = async function (path, sent) {
+    const opts = Object.assign({}, sent), uid = getUid(), tok = getToken();
+    opts.headers = Object.assign({ "X-User-Id": uid }, opts.headers || {});
     if (tok) opts.headers["X-Session-Token"] = tok;
     if (opts.body && typeof opts.body !== "string") {
       opts.body = JSON.stringify(opts.body);
@@ -45,6 +44,13 @@
       const r = await fetch(path, opts);
       const data = await r.json();
       netBanner(false);
+      if (data && data.login_required) {
+        // the login ended (e.g. the password was changed elsewhere). Several requests
+        // can come back like this at once; only the first still has the saved login.
+        if (uid === getUid() && tok === getToken()) NRB.auth.expired(data.error);
+        // carry on as a guest, but never repeat an action (a bet) as someone else
+        if (!opts.method || opts.method === "GET") return NRB.api(path, sent);
+      }
       return data;
     } catch (e) {
       netBanner(true);          // network/server unreachable -> show banner
@@ -950,6 +956,13 @@
       updateDrawerAuth();
       return r;
     } catch (e) { return null; }
+  };
+  // the server no longer accepts the saved login: forget it and ask to sign in
+  NRB.auth.expired = function (msg) {
+    clearLogin();
+    updateDrawerAuth();
+    authOpen("login");
+    setErr("auth-error", msg);
   };
   NRB.authUI = { open: authOpen, close: authClose, refreshDrawer: updateDrawerAuth };
 

@@ -270,6 +270,10 @@ def positions_poller():
 # HTTP handler
 # --------------------------------------------------------------------------
 
+class LoginRequired(Exception):
+    """The request names a registered account but has no valid session."""
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # quiet
@@ -318,6 +322,9 @@ class Handler(BaseHTTPRequestHandler):
         """Never let one bad request crash the handler -- return JSON 500."""
         try:
             fn()
+        except LoginRequired:
+            # login_required makes the page drop the old login and show the sign-in box
+            self._send_json({"error": "Please log in again.", "login_required": True}, 401)
         except Exception as e:
             print("request error:", e)
             try:
@@ -487,11 +494,16 @@ class Handler(BaseHTTPRequestHandler):
     def _uid(self):
         """The effective user id for this request: a logged-in account (resolved
         from the X-Session-Token header) if present and valid, else the anonymous
-        per-browser id from X-User-Id."""
+        per-browser id from X-User-Id. An id that belongs to a registered account
+        only works with a session: it lives in the browser and never expires, so by
+        itself it would be a password that changing the password doesn't change."""
         uid = db.user_id_for_token(self.headers.get("X-Session-Token") or "")
         if uid:
             return uid
-        return self._anon_uid() or "anon"
+        uid = self._anon_uid()
+        if uid and db.get_user(uid):
+            raise LoginRequired
+        return uid or "anon"
 
     # ---- API: discovery ----
     def api_categories(self):
@@ -707,6 +719,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(fills.quote(side, contracts, ob, m))
 
     def api_place_bet(self, body):
+        uid = self._uid()
         ticker = body.get("ticker")
         side = (body.get("side") or "").lower()
         contracts = _number(body.get("contracts", 0)) or 0
@@ -721,13 +734,6 @@ class Handler(BaseHTTPRequestHandler):
         if not qd.get("ok"):
             return self._send_json({"error": qd.get("reason", "no fill")}, 400)
 
-        uid = self._uid()
-        acct = db.get_account(uid)
-        if qd["cost_basis"] > acct["balance"] + 1e-9:
-            return self._send_json(
-                {"error": "Insufficient virtual balance.",
-                 "needed": qd["cost_basis"], "balance": acct["balance"]}, 400)
-
         # the human-readable outcome the user actually backed (e.g. a team /
         # candidate name for "yes", or "No" for the no side of a threshold market).
         # The client may pass an explicit label (e.g. "Under 7.5 runs" for a
@@ -739,7 +745,7 @@ class Handler(BaseHTTPRequestHandler):
             outcome_name = m.get("yes_sub_title") or m["title"]
         else:
             outcome_name = m.get("no_sub_title") or "No"
-        bet_id = db.insert_bet(uid, {
+        bet_id = db.place_bet(uid, {
             "ticker": ticker, "event_ticker": m["event_ticker"],
             "title": m["title"], "outcome_name": outcome_name,
             "side": side, "contracts": qd["contracts"],
@@ -749,7 +755,10 @@ class Handler(BaseHTTPRequestHandler):
             "category": kalshi.get_meta(ticker).get("category"),
             "user_prob": _clamp_prob(body.get("user_prob")),
         })
-        db.adjust_balance(uid, -qd["cost_basis"])
+        if bet_id is None:
+            return self._send_json(
+                {"error": "Insufficient virtual balance.", "needed": qd["cost_basis"],
+                 "balance": db.get_account(uid)["balance"]}, 400)
         self._send_json({"ok": True, "bet": db.get_bet(bet_id), "quote": qd})
 
     def api_list_bets(self):
@@ -805,6 +814,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- API: parlays ----
     def api_create_parlay(self, body):
+        uid = self._uid()
         legs_in = body.get("legs") or []
         stake = _number(body.get("stake", 0)) or 0
         if len(legs_in) < 2:
@@ -835,13 +845,10 @@ class Handler(BaseHTTPRequestHandler):
                 "side": side, "entry_price": round(price, 6), "mult": round(mult, 4),
             })
 
-        uid = self._uid()
-        acct = db.get_account(uid)
-        if stake > acct["balance"] + 1e-9:
-            return self._send_json({"error": "Insufficient virtual balance."}, 400)
         combined = round(combined, 4)
-        pid = db.insert_parlay(uid, stake, round(stake, 6), combined, legs)
-        db.adjust_balance(uid, -stake)
+        pid = db.place_parlay(uid, stake, stake, combined, legs)
+        if pid is None:
+            return self._send_json({"error": "Insufficient virtual balance."}, 400)
         self._send_json({"ok": True, "parlay": db.get_parlay(pid),
                          "potential_payout": round(stake * combined, 2)})
 

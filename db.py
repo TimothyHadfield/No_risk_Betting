@@ -495,15 +495,6 @@ def get_account(uid):
 
 
 @_with_retry
-def adjust_balance(uid, delta):
-    with _lock:
-        _ensure_account(uid)
-        _exec("UPDATE accounts SET balance = balance + ? WHERE user_id = ?",
-              (delta, uid))
-        _commit()
-
-
-@_with_retry
 def reset_account(uid, starting=DEFAULT_STARTING_BALANCE):
     """Start a NEW season: balance back to `starting`, but keep all prior bets/
     parlays/equity so the user can still observe past periods in their stats.
@@ -769,21 +760,46 @@ def delete_session(token):
 
 # ---- bets ----------------------------------------------------------------
 
+def _take(uid, cost):
+    """Lower the balance by `cost` if there is that much (caller holds _lock and
+    commits). One statement, so two bets at once can't both spend the same money."""
+    _ensure_account(uid)
+    return _exec_count("UPDATE accounts SET balance = balance - ? "
+                       "WHERE user_id = ? AND balance >= ?", (cost, uid, cost - 1e-9)) == 1
+
+
+def _undo():
+    """Drop a half-done transaction, so a later commit can't save it."""
+    try:
+        _conn.rollback()
+    except Exception:
+        pass
+
+
 @_with_retry
-def insert_bet(uid, b):
+def place_bet(uid, b):
+    """Pay for a bet and save it, both or neither. Returns the new id, or None if
+    the balance is too low."""
     with _lock:
-        return _insert(
-            """INSERT INTO bets
-               (user_id, ticker, event_ticker, title, outcome_name, side, contracts,
-                avg_price, stake, fee, cost_basis, status, partial, estimated_fill,
-                placed_at, close_time, category, user_prob, season)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?, 'open', ?,?,?,?,?,?,?)""",
-            (uid, b["ticker"], b.get("event_ticker"), b.get("title"),
-             b.get("outcome_name"), b["side"],
-             b["contracts"], b["avg_price"], b["stake"], b["fee"], b["cost_basis"],
-             1 if b.get("partial") else 0, 1 if b.get("estimated_fill") else 0,
-             time.time(), b.get("close_time"), b.get("category"), b.get("user_prob"),
-             _account_season(uid)))
+        try:
+            if not _take(uid, b["cost_basis"]):
+                _commit()
+                return None
+            return _insert(
+                """INSERT INTO bets
+                   (user_id, ticker, event_ticker, title, outcome_name, side, contracts,
+                    avg_price, stake, fee, cost_basis, status, partial, estimated_fill,
+                    placed_at, close_time, category, user_prob, season)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?, 'open', ?,?,?,?,?,?,?)""",
+                (uid, b["ticker"], b.get("event_ticker"), b.get("title"),
+                 b.get("outcome_name"), b["side"],
+                 b["contracts"], b["avg_price"], b["stake"], b["fee"], b["cost_basis"],
+                 1 if b.get("partial") else 0, 1 if b.get("estimated_fill") else 0,
+                 time.time(), b.get("close_time"), b.get("category"), b.get("user_prob"),
+                 _account_season(uid)))
+        except Exception:
+            _undo()
+            raise
 
 
 @_with_retry
@@ -869,32 +885,45 @@ def equity_history(uid, season=None):
 # ---- parlays -------------------------------------------------------------
 
 @_with_retry
-def insert_parlay(uid, stake, cost_basis, combined_mult, legs):
+def place_parlay(uid, stake, cost_basis, combined_mult, legs):
+    """Pay for a parlay and save it with its legs, all or nothing. Returns the new
+    id, or None if the balance is too low."""
     with _lock:
-        # Insert parlay + its legs atomically (one commit at the end).
-        season = _account_season(uid)
-        if USE_PG:
-            cur = _conn.cursor()
-            cur.execute(_q("INSERT INTO parlays (user_id, stake, cost_basis, "
-                           "combined_mult, status, placed_at, season) "
-                           "VALUES (?,?,?,?, 'open', ?,?) RETURNING id"),
-                        (uid, stake, cost_basis, combined_mult, time.time(), season))
-            pid = cur.fetchone()[0]
-            cur.close()
-        else:
-            cur = _conn.execute(
-                "INSERT INTO parlays (user_id, stake, cost_basis, combined_mult, "
-                "status, placed_at, season) VALUES (?,?,?,?, 'open', ?,?)",
-                (uid, stake, cost_basis, combined_mult, time.time(), season))
-            pid = cur.lastrowid
-        for lg in legs:
-            _exec("INSERT INTO parlay_legs (parlay_id, ticker, event_ticker, title, "
-                  "outcome_name, side, entry_price, mult, status) "
-                  "VALUES (?,?,?,?,?,?,?,?, 'open')",
-                  (pid, lg["ticker"], lg.get("event_ticker"), lg.get("title"),
-                   lg.get("outcome_name"), lg["side"], lg["entry_price"], lg["mult"]))
-        _commit()
-        return pid
+        try:
+            if not _take(uid, cost_basis):
+                _commit()
+                return None
+            return _insert_parlay(uid, stake, cost_basis, combined_mult, legs)
+        except Exception:
+            _undo()
+            raise
+
+
+def _insert_parlay(uid, stake, cost_basis, combined_mult, legs):
+    """The two inserts of place_parlay (caller holds _lock)."""
+    season = _account_season(uid)
+    if USE_PG:
+        cur = _conn.cursor()
+        cur.execute(_q("INSERT INTO parlays (user_id, stake, cost_basis, "
+                       "combined_mult, status, placed_at, season) "
+                       "VALUES (?,?,?,?, 'open', ?,?) RETURNING id"),
+                    (uid, stake, cost_basis, combined_mult, time.time(), season))
+        pid = cur.fetchone()[0]
+        cur.close()
+    else:
+        cur = _conn.execute(
+            "INSERT INTO parlays (user_id, stake, cost_basis, combined_mult, "
+            "status, placed_at, season) VALUES (?,?,?,?, 'open', ?,?)",
+            (uid, stake, cost_basis, combined_mult, time.time(), season))
+        pid = cur.lastrowid
+    for lg in legs:
+        _exec("INSERT INTO parlay_legs (parlay_id, ticker, event_ticker, title, "
+              "outcome_name, side, entry_price, mult, status) "
+              "VALUES (?,?,?,?,?,?,?,?, 'open')",
+              (pid, lg["ticker"], lg.get("event_ticker"), lg.get("title"),
+               lg.get("outcome_name"), lg["side"], lg["entry_price"], lg["mult"]))
+    _commit()
+    return pid
 
 
 def _legs_for(pid):

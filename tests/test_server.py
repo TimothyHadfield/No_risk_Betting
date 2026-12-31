@@ -219,5 +219,100 @@ class EquityLog(ServerCase):
         self.assertEqual([len(self.rows(u)) for u in ("looker", "better", "parlayer")], [0, 1, 1])
 
 
+class TwoAtOnce(ServerCase):
+    """Both requests read the balance before either one lowers it."""
+
+    def both(self, send):
+        gate, real = threading.Barrier(2), db.get_account
+
+        def slow_read(uid):
+            acct = real(uid)
+            try:
+                gate.wait(1)
+            except threading.BrokenBarrierError:
+                pass
+            return acct
+        out = []
+        with mock.patch.object(db, "get_account", slow_read):
+            ts = [threading.Thread(target=lambda: out.append(send()[0])) for _ in range(2)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+        return sorted(out)
+
+    def test_bets(self):
+        self.assertEqual(self.both(lambda: self.bet(contracts=1000)), [200, 400])
+        self.assertAlmostEqual(self.balance(), 1000 - 517.5)
+        self.assertEqual(len(db.list_bets("guest1")), 1)
+
+    def test_parlays(self):
+        self.add("KXNBAGAME-27JAN04ATLPHI-PHI", "Philadelphia")
+        legs = [{"ticker": t, "side": "yes"} for t in (DEN, "KXNBAGAME-27JAN04ATLPHI-PHI")]
+        self.assertEqual(self.both(lambda: self.post(
+            "/api/parlays", {"stake": 600, "legs": legs}, uid="guest1")), [200, 400])
+        self.assertAlmostEqual(self.balance(), 400)
+        self.assertEqual([len(p["legs"]) for p in db.list_parlays("guest1")], [2])
+
+    def test_whole_balance_can_be_bet(self):
+        self.add("KXNBAGAME-27JAN04ATLPHI-PHI", "Philadelphia")
+        legs = [{"ticker": t, "side": "yes"} for t in (DEN, "KXNBAGAME-27JAN04ATLPHI-PHI")]
+        self.assertEqual(self.post("/api/parlays", {"stake": 1000, "legs": legs}, uid="guest1")[0], 200)
+        self.assertEqual(self.balance(), 0)
+
+    def test_too_expensive_says_why(self):
+        status, r = self.bet(contracts=5000)
+        self.assertEqual(status, 400)
+        self.assertEqual((r["error"], r["balance"]), ("Insufficient virtual balance.", 1000))
+
+    def test_a_failed_save_costs_nothing(self):
+        self.balance()
+        with self.assertRaises(KeyError):
+            db.place_bet("guest1", {"cost_basis": 100.0})
+        with self.assertRaises(KeyError):
+            db.place_parlay("guest1", 100.0, 100.0, 4.0, [{}])
+        db.get_account("guest2")   # commits whatever was left open
+        self.assertEqual(self.balance(), 1000)
+        self.assertEqual(db.list_parlays("guest1"), [])
+
+
+class BrowserId(ServerCase):
+    def signup(self, uid="guest1"):
+        status, r = self.post("/api/auth/signup", {
+            "login": "claude-test", "password": "old-pass", "display": "Test Person"}, uid=uid)
+        self.assertEqual((status, r["user_id"]), (200, uid))
+        return r["token"]
+
+    def test_registered_id_without_a_session_is_refused(self):
+        bet_id = self.bet()[1]["bet"]["id"]
+        token = self.signup()
+        self.assertEqual(len(self.get("/api/bets", uid="guest1", token=token)[1]["bets"]), 1)
+        status, r = self.post("/api/auth/password",
+                              {"current": "old-pass", "password": "new-pass"}, uid="guest1", token=token)
+        self.assertEqual(status, 200)
+        for path, send in (("/api/bets", self.get), ("/api/summary", self.get),
+                           ("/api/notifications", self.get),
+                           ("/api/bets/%d/close" % bet_id, self.post),
+                           ("/api/account/reset", self.post)):
+            for old in (None, token):
+                with self.subTest(path=path, old_session=bool(old)):
+                    status, got = send(path, uid="guest1", token=old)
+                    self.assertEqual((status, got.get("login_required")), (401, True))
+        self.assertEqual(db.get_bet(bet_id)["status"], "open")
+        self.assertEqual(self.get("/api/bets", uid="guest1", token=r["token"])[0], 200)
+
+    def test_can_sign_in_again_from_that_browser(self):
+        self.signup()
+        status, r = self.post("/api/auth/login", {"login": "claude-test", "password": "old-pass"}, uid="guest1")
+        self.assertEqual((status, r["user_id"]), (200, "guest1"))
+
+    def test_guests_keep_working(self):
+        self.assertEqual(self.bet()[0], 200)
+        self.assertEqual(len(self.get("/api/bets", uid="guest1")[1]["bets"]), 1)
+        # an old session that no longer exists doesn't lock a guest out either
+        self.assertEqual(self.get("/api/summary", uid="guest1", token="gone")[0], 200)
+        self.assertEqual(self.get("/api/summary")[0], 200)
+
+
 if __name__ == "__main__":
     unittest.main()

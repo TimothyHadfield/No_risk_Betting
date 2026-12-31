@@ -29,7 +29,10 @@ handoff file and wins over this one. Session log: `chat.md`. Old detail: `docs/a
   `X-User-Id`. phone-view can impersonate a local test user with `--local nrb_uid=<id>
   --local nrb_onboarded=1`.
 
-## Checks (there is no test suite)
+## Checks
+- **Tests, before every push:** `python -m unittest discover -s tests` (real handler, throwaway
+  SQLite, Kalshi stubbed) and `node --test tests/util.test.mjs` (login behavior, no browser).
+  Postgres is not covered: keep SQL to what `db.py`'s helpers translate.
 - Syntax: `node --check <file>.js` for each JS file; `python -c "import ast,sys;ast.parse(open(sys.argv[1]).read())" server.py`.
 - Visual: `node ~/.claude/tools/phone-view.mjs http://127.0.0.1:8118/ --out shot.png` (+ `--desktop`).
   Drive views with `--eval` (e.g. `NRB.go("profile")`), since most screens are reached by JS.
@@ -40,7 +43,10 @@ handoff file and wins over this one. Session log: `chat.md`. Old detail: `docs/a
 - Settling or selling must go through `db.resolve_bet` / `db.resolve_parlay` with
   `credit_uid` + `credit`. They only close a bet that is still `open` and credit the balance in
   the same transaction, so the 25 s poller and a user request can't pay the same bet twice.
-  Never call `db.adjust_balance` for a payout.
+- Placing must go through `db.place_bet` / `db.place_parlay`: they lower the balance (only if it
+  is high enough) and save the bet in one transaction. No other code changes a balance.
+- A browser id that belongs to a registered account only works with a valid session: `_uid()`
+  raises `LoginRequired` → 401 `login_required`, and `NRB.api` then shows the sign-in box.
 - Displayed %/odds use `NRB.odds.chance(m)` (handles the $1.00 placeholder ask); buying uses
   the real ask.
 - Kalshi returns 403 without a browser User-Agent (handled in `kalshi.py`).
