@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:17
+        image: postgres:18   # Neon's default when the live database was made (2026-06)
         env:
           POSTGRES_PASSWORD: throwaway
         ports: ["5432:5432"]
