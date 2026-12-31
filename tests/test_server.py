@@ -478,7 +478,8 @@ class OnePickPerGame(ServerCase):
                 (DEN, "KXNFLGAME-27JAN04HOUGB-GB"),
                 ("KXNBAGAME-27JAN04BOSPHI-PHI", "KXNHLGAME-27JAN04BOSPHI-PHI"),   # two sports, same cities
                 ("KXNFLMVP-27-LJAC", "KXSB-27-BUF"),
-                (DEN, "KXNFLGAME-27JAN10DENNE-DEN")):
+                ("KXSTATELEGGA-28NOV07HD12-R", "KXSTATELEGPA-28NOV07HD12-R"),     # not games at all
+                (DEN,"KXNFLGAME-27JAN10DENNE-DEN")):
             with self.subTest(legs=legs):
                 self.assertEqual(self.parlay(*legs), (200, None))
 

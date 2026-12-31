@@ -594,7 +594,9 @@ def game_key(event_ticker):
         return event_ticker
     # the league, so BOS-PHI in basketball and hockey on one day stay two games
     leagues = [f["series"][:-4] for f in FEATURED_SERIES if series.startswith(f["series"][:-4])]
-    return max(leagues, key=len, default="") + "-" + game
+    # unknown league: only its own lines, since KXSTATELEGGA-…HD12 and KXSTATELEGPA-…HD12 look alike
+    return (max(leagues, key=len) if leagues
+            else re.sub(r"(GAME|MATCH|SPREAD|TOTAL)$", "", series)) + "-" + game
 
 
 def fetch_game_lines(game_event_ticker, series_ticker):
