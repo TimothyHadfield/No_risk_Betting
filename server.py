@@ -12,6 +12,7 @@ Run:  python server.py        (then open http://localhost:8000)
 PRIVATE / PERSONAL USE ONLY -- see the data-terms note in kalshi.py.
 """
 
+import itertools
 import json
 import math
 import os
@@ -157,10 +158,12 @@ def settle_if_resolved(b):
     m = live_market(b["ticker"], max_age=5.0, archive=True)
     if not m:
         return False
-    result = (m["result"] or "").lower()
-    if result not in ("yes", "no"):
+    each = kalshi.contract_pays(m, b["side"])
+    if each is None:
         return False
-    payout = b["contracts"] * 1.0 if result == b["side"] else 0.0
+    # a tie or cancelled game is stored without a result: neither a win nor a loss
+    result = m["result"].lower() if m["result"].lower() in ("yes", "no") else None
+    payout = b["contracts"] * each
     realized = round(payout - b["cost_basis"], 6)
     return db.resolve_bet(b["id"], "settled", result, round(payout, 6), realized,
                           credit_uid=b["user_id"], credit=payout)
@@ -180,7 +183,9 @@ def current_equity(uid):
 
 
 def settle_parlays_if_resolved():
-    """Resolve each open parlay: any leg lost -> parlay lost; all legs won -> pay out."""
+    """Resolve each open parlay: any leg lost -> parlay lost; all legs won -> pay out.
+    A leg that tied (or was cancelled) multiplies the payout by what it paid, as on Kalshi;
+    it is stored as status "tied" with that amount as its result."""
     for p in db.all_open_parlays():
         any_lost = all_won = False
         legs = p["legs"]
@@ -188,17 +193,21 @@ def settle_parlays_if_resolved():
             if lg["status"] != "open":
                 continue
             m = live_market(lg["ticker"], max_age=10.0, archive=True)
-            res = (m["result"] or "").lower() if m else ""
-            if res in ("yes", "no"):
-                won = (res == lg["side"])
-                db.set_leg(lg["id"], "won" if won else "lost", res)
+            each = kalshi.contract_pays(m, lg["side"]) if m else None
+            if each is not None:
+                res = m["result"].lower()
+                if res in ("yes", "no"):
+                    db.set_leg(lg["id"], "won" if each else "lost", res)
+                else:
+                    db.set_leg(lg["id"], "tied" if each else "lost", "%.6f" % each)
         legs = db.get_parlay(p["id"])["legs"]
         any_lost = any(l["status"] == "lost" for l in legs)
-        all_won = all(l["status"] == "won" for l in legs)
+        all_won = all(l["status"] in ("won", "tied") for l in legs)
         if any_lost:
             db.resolve_parlay(p["id"], "settled", 0.0, round(-p["cost_basis"], 6))
         elif all_won:
-            payout = round(p["stake"] * p["combined_mult"], 6)
+            payout = round(p["stake"] * p["combined_mult"] * math.prod(
+                float(l["result"]) for l in legs if l["status"] == "tied"), 6)
             db.resolve_parlay(p["id"], "settled", payout, round(payout - p["cost_basis"], 6),
                               credit_uid=p["user_id"], credit=payout)
 
@@ -784,6 +793,10 @@ class Handler(BaseHTTPRequestHandler):
         m = live_market(b["ticker"], max_age=5.0)
         if not m:
             return self._send_json({"error": "market not found"}, 404)
+        # every bid is 0 once trading ends, so selling would throw a winner away
+        if m["result"] or m["status"] in ("closed", "determined", "disputed", "amended", "finalized"):
+            return self._send_json(
+                {"error": "This market is closed. Your bet will settle by itself soon."}, 400)
         bid = m["yes_bid"] if b["side"] == "yes" else m["no_bid"]
         proceeds = b["contracts"] * (bid or 0.0)
         exit_fee = fills.kalshi_fee(b["contracts"], bid or 0.0)
@@ -852,8 +865,10 @@ class Handler(BaseHTTPRequestHandler):
             })
 
         # picks from one game depend on each other, so multiplying their odds pays too much
-        if len({kalshi.game_key(l["event_ticker"] or l["ticker"]) for l in legs}) < len(legs):
-            return self._send_json({"error": "Pick one bet per game in a parlay."}, 400)
+        for a, b in itertools.combinations([l["event_ticker"] or l["ticker"] for l in legs], 2):
+            why = kalshi.same_pick(a, b)
+            if why:
+                return self._send_json({"error": why}, 400)
         combined = round(combined, 4)
         pid = db.place_parlay(uid, stake, stake, combined, legs)
         if pid is None:

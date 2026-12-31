@@ -20,7 +20,9 @@
     // the actual outcome the user backed (team / candidate / "No"), not just Yes/No
     const pick = b.outcome_name || (b.side === "no" ? "No" : "Yes");
     let res = "";
-    if (b.status === "settled") {
+    if (b.status === "settled" && !b.result) {   // a tie or cancelled game
+      res = `<span class="so-res">Settled ${fmt.signed(b.realized_pnl)}</span>`;
+    } else if (b.status === "settled") {
       const won = b.result === b.side;
       res = `<span class="so-res ${won ? "pos" : "neg"}">${won ? "Won" : "Lost"} ${fmt.signed(b.realized_pnl)}</span>`;
     } else if (b.status === "closed") {

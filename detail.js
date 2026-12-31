@@ -1461,6 +1461,7 @@
       const oc = betOutcome(b);
       let verdict, vcls;
       if (b.status === "closed") { verdict = "Sold"; vcls = "sold"; }
+      else if (!b.result) { verdict = "Settled"; vcls = "sold"; }   // a tie or cancelled game
       else { const won = b.result === b.side; verdict = won ? "Won" : "Lost"; vcls = won ? "won" : "lost"; }
       const pnl = b.realized_pnl;
       const cls = pnl == null ? "" : (pnl >= 0 ? "pos" : "neg");

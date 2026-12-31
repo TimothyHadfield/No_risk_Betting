@@ -120,6 +120,8 @@ test("the slip takes one pick per game", () => {
     assert.ok(!add(t), t);
     assert.equal(said.at(-1), "Pick one bet per game in a parlay.");
   }
+  assert.ok(!add("KXNFLMVP-27-JALL"));
+  assert.equal(said.at(-1), "Pick one answer per question in a parlay.");
   assert.equal(NRB.slip.count(), 5);
 });
 

@@ -151,7 +151,8 @@ def summary(all_bets):
 
     realized = sum((b.get("realized_pnl") or 0.0) for b in settled)
     invested = sum(b["cost_basis"] for b in settled)
-    wins = sum(1 for b in resolved if b["result"] == b["side"])
+    decided = [b for b in resolved if b.get("result")]   # a tie is neither won nor lost
+    wins = sum(1 for b in decided if b["result"] == b["side"])
 
     return {
         "n_bets_total": len(all_bets),
@@ -161,7 +162,7 @@ def summary(all_bets):
         "realized_pnl": round(realized, 2),
         "invested": round(invested, 2),
         "roi": round(realized / invested, 4) if invested > 0 else None,
-        "win_rate": round(wins / len(resolved), 4) if resolved else None,
+        "win_rate": round(wins / len(decided), 4) if decided else None,
         "brier": brier_score(pairs),
         "log_loss": log_loss(pairs),
         "n_scored": len(pairs),

@@ -479,10 +479,16 @@ class OnePickPerGame(ServerCase):
                 ("KXNFLGAME-27JAN04HOUGB-GB", self.TOTAL + "45"),             # winner and total
                 ("KXNFLSPREAD-27JAN04HOUGB-GB3", self.TOTAL + "45"),
                 ("KXNFLGAME-27JAN04HOUGB-GB", "KXNFLANYTD-27JAN04HOUGB-GBJJACOBS8"),
-                ("KXATPMATCH-27JAN01HURKYM-HUR", "KXATPSETWINNER-27JAN01HURKYM-1-HUR"),
-                ("KXNFLMVP-27-LJAC", "KXNFLMVP-27-JALL")):                    # one question, two answers
+                ("KXATPMATCH-27JAN01HURKYM-HUR", "KXATPSETWINNER-27JAN01HURKYM-1-HUR")):
             with self.subTest(legs=legs):
                 self.assertEqual(self.parlay(*legs), (400, "Pick one bet per game in a parlay."))
+        self.assertEqual(self.balance(), 1000)
+
+    def test_two_answers_to_one_question_say_so(self):
+        for legs in (("KXNFLMVP-27-LJAC", "KXNFLMVP-27-JALL"),
+                     ("KXSTATELEGGA-28NOV07HD12-R", "KXSTATELEGGA-28NOV07HD12-D")):
+            with self.subTest(legs=legs):
+                self.assertEqual(self.parlay(*legs), (400, "Pick one answer per question in a parlay."))
         self.assertEqual(self.balance(), 1000)
 
     def test_different_games_still_work(self):
@@ -579,6 +585,89 @@ class WholeRound(ServerCase):
                 self.assertEqual(send()[0], 200)
             self.assertLess(self.balance(), before)
         self.assertEqual((len(db.list_bets("guest1")), len(db.list_parlays("guest1"))), (2, 1))
+
+
+class DecidedMarket(ServerCase):
+    """Copied from real settled markets: every bid is 0, a tie is result "scalar" at 0.5000
+    (KXNFLGAME-26DEC20BALPIT) and a cancelled match its fair price (KXATPMATCH-26NOV12FRIRUN)."""
+    OTHER = "KXNBAGAME-27JAN04ATLPHI-PHI"
+
+    def decide(self, ticker, result, value=None, status="finalized"):
+        self.markets[ticker].update(
+            status=status, result=result, settlement_value_dollars=value,
+            yes_bid_dollars="0.0000", no_bid_dollars="0.0000", yes_ask_dollars="1.0000", no_ask_dollars="1.0000")
+        server._mkt_cache.clear()
+
+    def test_a_winner_cannot_be_sold_for_nothing(self):
+        bet_id = self.bet(contracts=100)[1]["bet"]["id"]
+        before = self.balance()
+        for status, result in (("closed", ""), ("determined", "yes"), ("finalized", "yes")):
+            with self.subTest(status=status):
+                self.decide(DEN, result, status=status)
+                code, r = self.post("/api/bets/%d/close" % bet_id, uid="guest1")
+                self.assertEqual((code, r.get("error")),
+                                 (400, "This market is closed. Your bet will settle by itself soon."))
+                self.assertEqual(db.get_bet(bet_id)["status"], "open")
+        self.assertEqual(self.post("/api/settle", uid="guest1")[1]["settled"], 1)
+        self.assertAlmostEqual(self.balance(), before + 100)
+
+    def test_a_tie_pays_half_on_both_sides(self):
+        self.bet(contracts=100)
+        self.bet(contracts=100, side="no")
+        before = self.balance()
+        self.decide(DEN, "scalar", "0.5000")
+        self.assertEqual(self.post("/api/settle", uid="guest1")[1]["settled"], 2)
+        self.assertEqual(self.post("/api/settle", uid="guest1")[1]["settled"], 0)
+        self.assertAlmostEqual(self.balance(), before + 100)
+        bet = db.list_bets("guest1")[0]
+        self.assertEqual((bet["status"], bet["result"], bet["payout"]), ("settled", None, 50))
+
+    def test_a_cancelled_match_pays_its_fair_price(self):
+        self.bet(contracts=100)
+        self.bet(contracts=100, side="no")
+        self.decide(DEN, "scalar", "0.6600")
+        self.post("/api/settle", uid="guest1")
+        self.assertEqual({b["side"]: b["payout"] for b in db.list_bets("guest1")}, {"yes": 66, "no": 34})
+
+    def test_no_value_yet_means_wait(self):
+        self.bet()
+        for value in (None, "", "7.0000"):
+            self.decide(DEN, "scalar", value)
+            self.assertEqual(self.post("/api/settle", uid="guest1")[1]["settled"], 0)
+
+    def test_a_tie_is_neither_a_win_nor_a_loss(self):
+        self.add(self.OTHER, "Philadelphia")
+        self.bet(user_prob=0.7)
+        self.bet(ticker=self.OTHER, user_prob=0.7)
+        self.decide(DEN, "scalar", "0.5000")
+        self.decide(self.OTHER, "yes", "1.0000")
+        self.assertEqual(self.post("/api/settle", uid="guest1")[1]["settled"], 2)
+        r = self.get("/api/analytics", uid="guest1")[1]
+        self.assertEqual((r["win_rate"], r["n_scored"], r["recent_results"], r["forecast"]["n"]), (1.0, 1, [1], 1))
+
+    def parlay(self):
+        self.add(self.OTHER, "Philadelphia")
+        self.assertEqual(self.post("/api/parlays", {"stake": 10, "legs": [
+            {"ticker": DEN, "side": "yes"}, {"ticker": self.OTHER, "side": "no"}]}, uid="guest1")[0], 200)
+
+    def test_a_tied_leg_multiplies_a_parlay_by_its_value(self):
+        self.parlay()
+        self.decide(DEN, "scalar", "0.5000")
+        server.settle_parlays_if_resolved()
+        self.assertEqual(db.list_parlays("guest1")[0]["status"], "open")   # the other leg still plays
+        self.decide(self.OTHER, "no", "0.0000")
+        for _ in range(2):
+            server.settle_parlays_if_resolved()
+        self.assertAlmostEqual(self.balance(), 990 + 10 * 4 * 0.5)
+        p = db.list_parlays("guest1")[0]
+        self.assertEqual((p["status"], p["payout"], [l["status"] for l in p["legs"]]), ("settled", 20, ["tied", "won"]))
+
+    def test_a_lost_leg_still_loses_a_parlay_with_a_tie(self):
+        self.parlay()
+        self.decide(DEN, "scalar", "0.5000")
+        self.decide(self.OTHER, "yes", "1.0000")
+        server.settle_parlays_if_resolved()
+        self.assertEqual((self.balance(), db.list_parlays("guest1")[0]["payout"]), (990, 0))
 
 
 if __name__ == "__main__":

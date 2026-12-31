@@ -166,6 +166,7 @@
         let chip;
         if (st === "won") chip = `<span class="pf-leg-chip pos">✓ Won</span>`;
         else if (st === "lost") chip = `<span class="pf-leg-chip neg">✗ Lost</span>`;
+        else if (st === "tied") chip = `<span class="pf-leg-chip muted">Settled</span>`;   // a tie or cancelled game
         else chip = `<span class="pf-leg-chip muted">•</span>`;
         const multStr = leg.entry_price != null
           ? odds.multStr(leg.entry_price)
@@ -195,7 +196,7 @@
         if (isOpen) {
           const win = (Number(p.stake) || 0) * mult;
           const lostCount = legs.filter((l) => String(l.status).toLowerCase() === "lost").length;
-          const inCount = legs.filter((l) => String(l.status).toLowerCase() === "won").length;
+          const inCount = legs.filter((l) => /^(won|tied)$/i.test(l.status)).length;
           head = `
             <div class="pf-parlay-head">
               <div class="pf-parlay-title">
@@ -215,13 +216,14 @@
             </div>`;
         } else {
           const won = Number(p.payout) > 0;
+          const tied = won && legs.some((l) => l.status === "tied");   // pays only part, so not simply "Won"
           const pnl = Number(p.realized_pnl);
           head = `
             <div class="pf-parlay-head">
               <div class="pf-parlay-title">
                 ${n}-leg parlay
                 <span class="pf-parlay-mult tnum">${mult.toFixed(2)}x</span>
-                <span class="pf-parlay-result ${won ? "pos" : "neg"}">${won ? "Won" : "Lost"}</span>
+                <span class="pf-parlay-result ${tied ? "muted" : won ? "pos" : "neg"}">${tied ? "Settled" : won ? "Won" : "Lost"}</span>
               </div>
               <div class="pf-parlay-meta tnum muted">
                 payout ${fmt.usd(p.payout)} · <span class="${fmt.cls(pnl)}">${fmt.signed(pnl)}</span>
@@ -386,7 +388,7 @@
       if (btn) { btn.disabled = true; btn.textContent = "Selling…"; }
       try {
         const res = await NRB.api("/api/bets/" + encodeURIComponent(id) + "/close", { method: "POST" });
-        if (!res || res.ok === false) {
+        if (!res || res.error || res.ok === false) {
           NRB.toast((res && res.error) || "Couldn't sell that position.");
           if (btn) { btn.disabled = false; btn.textContent = "Sell"; }
           return;

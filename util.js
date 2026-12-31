@@ -392,8 +392,9 @@
   const slipLegs = [];
   const slipSubs = [];
   // KXNFLTOTAL-27JAN04HOUGB-45 -> KXNFL-27JAN04HOUGB. An early no for the usual cases;
-  // the server decides (kalshi.game_key).
-  const slipGame = (t) => t.replace(/-[^-]*$/, "").replace(/^([^-]*?)(GAME|SPREAD|TOTAL)(?=-)/, "$1");
+  // the server decides (kalshi.same_pick).
+  const slipLine = /^([^-]*?)(GAME|MATCH|SPREAD|TOTAL)(?=-)/;
+  const slipGame = (t) => t.replace(/-[^-]*$/, "").replace(slipLine, "$1");
   const slipChanged = () => slipSubs.forEach((cb) => { try { cb(); } catch (e) {} });
   NRB.slip = {
     legs: () => slipLegs.slice(),
@@ -402,7 +403,10 @@
     add: (leg) => {
       if (!leg || !leg.ticker) return false;
       if (slipLegs.some((l) => l.ticker === leg.ticker)) { NRB.toast("Already in your slip"); return false; }
-      if (slipLegs.some((l) => slipGame(l.ticker) === slipGame(leg.ticker))) { NRB.toast("Pick one bet per game in a parlay."); return false; }
+      if (slipLegs.some((l) => slipGame(l.ticker) === slipGame(leg.ticker))) {
+        NRB.toast(slipLine.test(leg.ticker) ? "Pick one bet per game in a parlay." : "Pick one answer per question in a parlay.");
+        return false;
+      }
       slipLegs.push(leg); slipChanged();
       NRB.toast("Added to slip: " + (leg.name || leg.ticker));
       return true;

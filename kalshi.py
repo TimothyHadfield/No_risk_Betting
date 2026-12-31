@@ -103,6 +103,8 @@ def normalize_market(m):
         "no_sub_title": m.get("no_sub_title") or "",
         "status": m.get("status"),
         "result": m.get("result") or "",
+        # what a Yes contract paid; only of interest when the result is "scalar"
+        "settlement_value": _f(m.get("settlement_value_dollars"), None),
         "yes_bid": _price(m, "yes_bid_dollars", "yes_bid"),
         "yes_ask": _price(m, "yes_ask_dollars", "yes_ask"),
         "no_bid": _price(m, "no_bid_dollars", "no_bid"),
@@ -582,6 +584,28 @@ def _normalize_total(ev):
     unit = next(filter(None, (_line_unit(r["yes_sub_title"]) for r in rungs)), "")
     return {"event_ticker": ev.get("event_ticker"),
             "title": ev.get("title"), "unit": unit, "rungs": rungs}
+
+
+def contract_pays(m, side):
+    """What one contract of `side` pays in dollars, or None while undecided. Besides yes
+    and no, Kalshi has "scalar": a tie pays $0.50 a side, and a cancelled game its fair
+    price (say $0.66 for Yes and $0.34 for No)."""
+    result = (m["result"] or "").lower()
+    if result in ("yes", "no"):
+        return 1.0 if result == side else 0.0
+    v = m.get("settlement_value")
+    if result != "scalar" or v is None or not 0 <= v <= 1:
+        return None
+    return v if side == "yes" else round(1 - v, 6)
+
+
+def same_pick(a, b):
+    """Why two events can't share a parlay, as a message, or None if they can."""
+    if game_key(a) != game_key(b):
+        return None
+    if a == b and not re.search(r"(GAME|MATCH|SPREAD|TOTAL)$", a.split("-")[0]):
+        return "Pick one answer per question in a parlay."   # two MVP candidates
+    return "Pick one bet per game in a parlay."
 
 
 def game_key(event_ticker):
